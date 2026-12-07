@@ -18,6 +18,7 @@ TRANSLATOR="$ROOT/Sources/Translator.swift"
 TRANSLATION_STREAM_PARSER="$ROOT/Sources/TranslationStreamParser.swift"
 TRANSLATION_OVERLAY="$ROOT/Sources/TranslationOverlayWindow.swift"
 APPLE_TRANSLATOR="$ROOT/Sources/AppleTranslator.swift"
+APP_SETTINGS="$ROOT/Sources/AppSettings.swift"
 SINGLE_INSTANCE_GUARD="$ROOT/Sources/SingleInstanceGuard.swift"
 
 require_pattern() {
@@ -107,6 +108,24 @@ require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
 
 require_pattern "body\\[\"stream\"\\] = true" "$TRANSLATOR" \
   "DeepSeek translation must request a streaming (SSE) response"
+
+require_pattern "KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
+  "the DeepSeek API key must be read back from the Keychain, not from UserDefaults"
+
+require_pattern "KeychainStore\\.write\\(trimmed, account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
+  "saving the DeepSeek API key must write it to the Keychain"
+
+require_pattern "defaults\\.removeObject\\(forKey: Self\\.legacyDeepSeekAPIKeyDefaultsKey\\)" "$APP_SETTINGS" \
+  "the old plaintext key in UserDefaults must be deleted once it has been migrated"
+
+reject_pattern "defaults\\.set\\([^)]*forKey: \"deepSeekAPIKey\"\)" "$APP_SETTINGS" \
+  "the DeepSeek API key must never be written back to UserDefaults in plaintext"
+
+reject_pattern "KeychainStore\\.delete\\(account: \"deepseek\\.apiKey\"\)" "$APP_SETTINGS" \
+  "the old launch-time Keychain wipe must stay removed, otherwise the key cannot persist"
+
+require_pattern "private static let service = \"local\\.intentcapture\\.mac\"" "$TRANSLATOR" \
+  "the Keychain service name must stay unchanged so existing keys keep matching"
 
 require_pattern "func translateStreaming\\(" "$TRANSLATOR" \
   "the translator must expose an incremental translation entry point"

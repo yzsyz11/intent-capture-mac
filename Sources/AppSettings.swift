@@ -10,10 +10,7 @@ final class AppSettings {
         .homeDirectoryForCurrentUser
         .appendingPathComponent("Downloads/截图", isDirectory: true)
 
-    private init() {
-        // 一次性清理旧的 Keychain 项：ad-hoc 每次重签名身份都变，旧 key 会让系统在读取时反复弹钥匙串授权。
-        KeychainStore.delete(account: "deepseek.apiKey")
-    }
+    private init() {}
 
     var recentAction: CaptureAction {
         get {
@@ -147,16 +144,41 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: "translationTargetLanguage") }
     }
 
-    /// DeepSeek API Key。改存 UserDefaults（本地明文）：Keychain 在 ad-hoc 重签后会反复弹授权，个人工具下不值当。
+    /// DeepSeek API Key 的 Keychain 账户名（service 沿用 `KeychainStore` 里的 bundle id，保持不变）。
+    static let deepSeekAPIKeyAccount = "deepseek.apiKey"
+    /// 旧版本明文存 UserDefaults 用的键。只用于一次性迁移，迁完立即删除。
+    private static let legacyDeepSeekAPIKeyDefaultsKey = "deepSeekAPIKey"
+
+    /// DeepSeek API Key：存 Keychain（generic password），不再明文落 UserDefaults。
+    ///
+    /// 迁移：首次读取时若 Keychain 里没有，而 UserDefaults 还留着旧版明文值，
+    /// 就把它写进 Keychain 并删掉 UserDefaults 里的明文（此后只以 Keychain 为准）。
+    /// 注意：`AppSettings.init` 里原来"每次启动删一次 Keychain 项"的清理已经移除——
+    /// 那条逻辑会让 Key 永远存不住，与这里冲突。
     var deepSeekAPIKey: String {
-        get { defaults.string(forKey: "deepSeekAPIKey") ?? "" }
+        get {
+            if let stored = KeychainStore.read(account: Self.deepSeekAPIKeyAccount) {
+                let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+            let legacy = (defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !legacy.isEmpty else { return "" }
+            KeychainStore.write(legacy, account: Self.deepSeekAPIKeyAccount)
+            defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+            // 只记状态，不记 Key 本身。
+            NSLog("IntentCapture 设置: API Key 已从 UserDefaults 迁移到 Keychain")
+            return legacy
+        }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                defaults.removeObject(forKey: "deepSeekAPIKey")
+                KeychainStore.delete(account: Self.deepSeekAPIKeyAccount)
             } else {
-                defaults.set(trimmed, forKey: "deepSeekAPIKey")
+                KeychainStore.write(trimmed, account: Self.deepSeekAPIKeyAccount)
             }
+            // 保存或清除时都顺手清掉历史明文，避免旧值回流。
+            defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
         }
     }
 
