@@ -101,6 +101,36 @@ require_pattern "<key>LSMultipleInstancesProhibited</key>" "$INFO_PLIST" \
 require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
   "single-instance protection must not turn the menu bar utility back into a Dock app"
 
+require_pattern "try VNImageRequestHandler\\(cgImage: cgImage\\)\\.perform\\(\\[request\\]\\)" "$CAPTURE_SERVICE" \
+  "OCR must run the Vision request inside do/catch instead of swallowing errors with try?"
+
+reject_pattern "try\\? VNImageRequestHandler" "$CAPTURE_SERVICE" \
+  "OCR failures must not be swallowed by try? — the user needs a toast and a log entry"
+
+require_pattern "TranslationDebugLog\\.ocr\\(" "$CAPTURE_SERVICE" \
+  "OCR failures and timings must be written to the translation/OCR log"
+
+require_pattern "recognitionLevel = \\.accurate" "$CAPTURE_SERVICE" \
+  "OCR must keep using the accurate recognition level"
+
+require_pattern "static let recognitionLanguages = \\[\"zh-Hans\", \"zh-Hant\", \"en-US\"\\]" "$CAPTURE_SERVICE" \
+  "OCR language configuration must stay a single source of truth"
+
+reject_pattern "request\\.automaticallyDetectsLanguage" "$CAPTURE_SERVICE" \
+  "OCR must keep exactly one language strategy: a fixed language list, not automatic detection on top of it"
+
+require_pattern "func prewarmOCR\\(\\)" "$CAPTURE_SERVICE" \
+  "Vision must be warmed up once in the background after launch"
+
+require_pattern "captureService\\.prewarmOCR\\(\\)" "$APP_DELEGATE" \
+  "app launch must trigger the one-time Vision warm-up"
+
+require_pattern "Toast\\.showPersistent\\(\"识别中…\"\\)" "$CAPTURE_SERVICE" \
+  "OCR must show a persistent in-progress toast while it runs"
+
+require_pattern "Toast\\.dismiss\\(progress\\)" "$CAPTURE_SERVICE" \
+  "the OCR in-progress toast must be replaced once the result or the error arrives"
+
 require_pattern "SingleInstanceGuard\\.activateExistingInstanceIfNeeded\\(\\)" "$MAIN_SWIFT" \
   "main must run the single-instance guard before creating the AppDelegate"
 

@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 评估两项权限，把当前已生效状态记入历史（供三态判定与升级引导使用）。
         recordPermissionBaseline()
         maybeShowOnboarding()
+        // 后台预热 Vision：第一次识别要几十秒，预热后降到 0.1–0.2 秒。延迟执行，不抢首屏。
+        captureService.prewarmOCR()
     }
 
     /// 有权限未生效，且（首次启动 或 装了新版）→ 弹权限引导向导；否则静默常驻。

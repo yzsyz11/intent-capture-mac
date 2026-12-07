@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreText
 import Foundation
 import Vision
 
@@ -133,7 +134,10 @@ final class CaptureService {
     }
 
     private func recognize(_ image: NSImage) {
-        recognizeLines(image) { lines in
+        let progress = Toast.showPersistent("识别中…")
+        recognizeLines(image) { result in
+            Toast.dismiss(progress)
+            guard case .success(let lines) = result else { return }   // 失败提示由 recognizeLines 统一负责
             let text = lines.map(\.text).joined(separator: "\n")
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 Toast.show("未识别到文字", tone: .warning)
@@ -147,16 +151,19 @@ final class CaptureService {
         }
     }
 
-    /// 识别文字并保留每行归一化位置（Vision 坐标，左下原点）；`completion` 在主线程回调。
-    private func recognizeLines(_ image: NSImage, completion: @escaping ([OCRLine]) -> Void) {
+    /// 识别文字并保留每行归一化位置（Vision 坐标，左下原点）。
+    /// 成功与失败都以 `Result` 在主线程回调；失败时本方法已弹 danger toast 并写好日志，
+    /// 调用方只需要收尾（收起进度提示等），不必再判断错误文案。
+    private func recognizeLines(_ image: NSImage, completion: @escaping (Result<[OCRLine], Error>) -> Void) {
         guard let cgImage = image.ocrPreparedCGImage else {
-            DispatchQueue.main.async { Toast.show("OCR 失败", tone: .danger) }
+            Self.reportOCRFailure("无法准备识别图像（截图尺寸异常）", completion: completion)
             return
         }
 
-        let request = VNRecognizeTextRequest { request, error in
-            if let error = error {
-                DispatchQueue.main.async { Toast.show("OCR 失败：\(error.localizedDescription)", tone: .danger) }
+        let started = Date()
+        let request = Self.makeTextRecognitionRequest { request, error in
+            if let error {
+                Self.reportOCRFailure("Vision 回调报错：\(error.localizedDescription)", started: started, completion: completion)
                 return
             }
             let lines = (request.results as? [VNRecognizedTextObservation])?
@@ -164,17 +171,109 @@ final class CaptureService {
                     guard let text = obs.topCandidates(1).first?.string, !text.isEmpty else { return nil }
                     return OCRLine(text: text, box: obs.boundingBox)
                 } ?? []
-            DispatchQueue.main.async { completion(lines) }
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-        if #available(macOS 13.0, *) {
-            request.automaticallyDetectsLanguage = true
+            TranslationDebugLog.ocr("完成 行数=\(lines.count) 字符数=\(lines.reduce(0) { $0 + $1.text.count }) 耗时=\(Self.seconds(since: started))s")
+            DispatchQueue.main.async { completion(.success(lines)) }
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            try? VNImageRequestHandler(cgImage: cgImage).perform([request])
+            do {
+                try VNImageRequestHandler(cgImage: cgImage).perform([request])
+            } catch {
+                // 这里以前是 `try?`：perform 抛错被静默吞掉，用户既看不到 toast 也没有任何日志。
+                Self.reportOCRFailure("Vision perform 抛错：\(error.localizedDescription)", started: started, completion: completion)
+            }
+        }
+    }
+
+    // MARK: - Vision 配置与预热
+
+    /// 文字识别配置的唯一真相源：正式识别与启动预热共用一份，避免两处写法漂移。
+    ///
+    /// 语言配置为什么只留固定语言表、不再开 `automaticallyDetectsLanguage`：
+    /// 两者同时设置会互相压制——实测在 `docs/screenshots` 的真实中英混排截图上，
+    /// 「只开自动检测」与旧写法「自动检测 + 固定表」逐行结果一致（3 张里 2 张完全相同，
+    /// translate.png 仅差一个标点），说明自动检测一旦打开，固定语言表实际被忽略，
+    /// 旧写法是死配置。只留固定表后（同样 5 张截图）命中数与之持平（26/29），
+    /// 却把旧写法误识的两处「顾色」「颜色·1|」纠正成「颜色」「颜色・1」，
+    /// 并在 features.png 上少了一行纯噪声「C」；区域翻译的典型画面正是中文界面里夹英文，
+    /// 固定 zh-Hans / zh-Hant / en-US 三语表明确覆盖这个场景，也省掉一次语种判别。
+    static let recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+
+    private static func makeTextRecognitionRequest(
+        completion: @escaping VNRequestCompletionHandler
+    ) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest(completionHandler: completion)
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = Self.recognitionLanguages
+        return request
+    }
+
+    private static let ocrPrewarmLock = NSLock()
+    private static var ocrPrewarmStarted = false
+
+    /// 后台预热 Vision 文字识别，全进程只做一次。
+    /// 全新进程第一次识别要几十秒（文字识别模型加载 + 编译），热起来只要 0.1–0.2 秒；
+    /// 启动后延迟 1.5 秒再跑、且走 utility 队列，既不阻塞启动也不跟首屏/第一次截图抢 CPU。
+    func prewarmOCR() {
+        Self.ocrPrewarmLock.lock()
+        let alreadyStarted = Self.ocrPrewarmStarted
+        Self.ocrPrewarmStarted = true
+        Self.ocrPrewarmLock.unlock()
+        guard !alreadyStarted else { return }
+
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            guard let probe = Self.makePrewarmCGImage() else {
+                TranslationDebugLog.ocr("预热跳过：探测图生成失败")
+                return
+            }
+            let started = Date()
+            let request = Self.makeTextRecognitionRequest { _, error in
+                if let error {
+                    TranslationDebugLog.ocr("预热识别回调报错：\(error.localizedDescription)")
+                }
+            }
+            do {
+                try VNImageRequestHandler(cgImage: probe).perform([request])
+                TranslationDebugLog.ocr("预热完成 耗时=\(Self.seconds(since: started))s")
+            } catch {
+                TranslationDebugLog.ocr("预热失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// 预热用的极小探测图：画一行中英混排文字，确保真的把文字识别模型加载起来（空白图会走捷径）。
+    private static func makePrewarmCGImage() -> CGImage? {
+        let width = 480, height = 96
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 44, nil)
+        let attributed = NSAttributedString(string: "预热 warmup 2024", attributes: [
+            .font: font,
+            .foregroundColor: NSColor.black
+        ])
+        context.textPosition = CGPoint(x: 16, y: 30)
+        CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
+        return context.makeImage()
+    }
+
+    private static func seconds(since start: Date) -> String {
+        String(format: "%.2f", Date().timeIntervalSince(start))
+    }
+
+    /// 识别失败的统一出口：日志（只记状态与错误，绝不记原文）+ danger toast + Result 回调。
+    private static func reportOCRFailure(_ reason: String, started: Date? = nil,
+                                         completion: @escaping (Result<[OCRLine], Error>) -> Void) {
+        let elapsed = started.map { Self.seconds(since: $0) } ?? "-"
+        TranslationDebugLog.ocr("失败 \(reason) 耗时=\(elapsed)s")
+        DispatchQueue.main.async {
+            Toast.show("OCR 失败：\(reason)", tone: .danger)
+            completion(.failure(OCRFailure(reason: reason)))
         }
     }
 
@@ -198,7 +297,10 @@ final class CaptureService {
             }
         }
 
-        recognizeLines(image) { lines in
+        let ocrProgress = Toast.showPersistent("识别中…")
+        recognizeLines(image) { result in
+            Toast.dismiss(ocrProgress)
+            guard case .success(let lines) = result else { return }   // 失败提示由 recognizeLines 统一负责
             let sources = lines.map(\.text)
             guard !sources.isEmpty else {
                 Toast.show("未识别到文字", tone: .warning)
@@ -283,6 +385,12 @@ final class CaptureService {
                 fatalError("Intent Capture requires at least one display")
             }()
     }
+}
+
+/// OCR 失败的轻量错误类型：只为把「状态 + 错误」一路带到结果回调，不携带任何原文。
+private struct OCRFailure: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
 }
 
 private extension NSImage {
@@ -496,8 +604,34 @@ private final class ToastContentView: NSView {
 
 enum Toast {
     private static var current: ToastWindow?
+    /// 当前 toast 的句柄；常驻提示靠它判断「我这条是否还在屏上」，避免迟到的 dismiss 关掉新 toast。
+    private static var currentToken: UUID?
 
     static func show(_ message: String, tone: FeedbackTone = .info, image: NSImage? = nil) {
+        present(message, tone: tone, image: image, autoDismissAfter: 2.2)
+    }
+
+    /// 常驻提示：给耗时操作（OCR / 翻译）用，屏幕上有且只有这一条，调用方用返回的 token 收起。
+    /// 与 `show` 的差别是不挂自动消失计时器——冷启动识别要几十秒，2.2 秒就消失等于没反馈。
+    @discardableResult
+    static func showPersistent(_ message: String, tone: FeedbackTone = .info) -> UUID {
+        let token = UUID()
+        present(message, tone: tone, image: nil, autoDismissAfter: nil, token: token)
+        return token
+    }
+
+    /// 收起指定的常驻提示；token 已过期（被新 toast 顶掉）时什么都不做。
+    static func dismiss(_ token: UUID) {
+        DispatchQueue.main.async {
+            guard currentToken == token else { return }
+            current?.close()
+            current = nil
+            currentToken = nil
+        }
+    }
+
+    private static func present(_ message: String, tone: FeedbackTone, image: NSImage?,
+                                autoDismissAfter delay: TimeInterval?, token: UUID = UUID()) {
         DispatchQueue.main.async {
             current?.close()
             let onPreview: (() -> Void)? = image.map { img in
@@ -505,11 +639,14 @@ enum Toast {
             }
             let window = ToastWindow(message: message, tone: tone, image: image, onPreview: onPreview)
             current = window
+            currentToken = token
             window.orderFrontRegardless()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            guard let delay else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 if current === window {
                     window.close()
                     current = nil
+                    currentToken = nil
                 }
             }
         }

@@ -93,6 +93,15 @@ enum TranslationDebugLog {
         append("[\(timestamp())] \(text)\n")
     }
 
+    /// OCR 状态日志：错误必须无条件进 NSLog（`log stream` / Console.app 里能查到），
+    /// 明细落文件仍受调试开关控制。只记状态、行数、字符数与错误，绝不记识别出的原文。
+    static func ocr(_ message: @autoclosure () -> String) {
+        let text = message()
+        NSLog("IntentCapture OCR: %@", text)
+        guard isEnabled else { return }
+        append("[\(timestamp())] OCR \(text)\n")
+    }
+
     private static func append(_ line: String) {
         let url = fileURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
