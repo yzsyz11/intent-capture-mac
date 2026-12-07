@@ -53,6 +53,7 @@ SOURCES=(
   "$ROOT/Sources/ClipboardDockEditorPanel.swift"
   "$ROOT/Sources/CaptureService.swift"
   "$ROOT/Sources/Translator.swift"
+  "$ROOT/Sources/TranslationStreamParser.swift"
   "$ROOT/Sources/AppleTranslator.swift"
   "$ROOT/Sources/TranslationOverlayWindow.swift"
   "$ROOT/Sources/RegionSelectionWindow.swift"

@@ -298,41 +298,100 @@ final class CaptureService {
         }
 
         let ocrProgress = Toast.showPersistent("识别中…")
-        recognizeLines(image) { result in
+        recognizeLines(image) { [weak self] result in
             Toast.dismiss(ocrProgress)
-            guard case .success(let lines) = result else { return }   // 失败提示由 recognizeLines 统一负责
+            guard let self, case .success(let lines) = result else { return }   // 失败提示由 recognizeLines 统一负责
             let sources = lines.map(\.text)
             guard !sources.isEmpty else {
                 Toast.show("未识别到文字", tone: .warning)
                 return
             }
-            Toast.show("翻译中…")
             let target = settings.translationTargetLanguage
-            TranslationDebugLog.log("开始翻译 引擎=\(settings.translationEngine.rawValue) 目标=\(target) OCR=\(sources.count) 行")
             let boxes = lines.map(\.box)
-            // NSImage 非 Sendable，但只在主线程使用；装箱后跨 Task 边界。
-            let bg = UncheckedSendableBox(image)
-            Task {
-                do {
-                    let translations = try await translator.translate(sources, to: target)
-                    let translatedLines = zip(boxes, translations).map { OCRLine(text: $1, box: $0) }
-                    await MainActor.run {
-                        self.showTranslationOverlay(rect: rect, background: bg.value, lines: translatedLines)
-                    }
-                } catch {
-                    TranslationDebugLog.log("翻译失败: \(error)")
-                    await MainActor.run {
-                        Toast.show("翻译失败：\(error.localizedDescription)", tone: .danger)
-                    }
+            TranslationDebugLog.log("开始翻译 引擎=\(settings.translationEngine.rawValue) 目标=\(target) OCR=\(sources.count) 行")
+            if let streaming = translator as? StreamingTranslator {
+                self.translateStreaming(streaming, sources: sources, boxes: boxes,
+                                        rect: rect, background: image, target: target)
+            } else {
+                // Apple 原生引擎保持原样：拿到整段结果后才建浮层。
+                self.translateInOneBatch(translator, sources: sources, boxes: boxes,
+                                         rect: rect, background: image, target: target)
+            }
+        }
+    }
+
+    /// 非流式路径（Apple 原生引擎）：整段返回后再建覆盖层，行为与本轮之前一致。
+    private func translateInOneBatch(_ translator: Translator, sources: [String], boxes: [CGRect],
+                                     rect: CGRect, background: NSImage, target: String) {
+        Toast.show("翻译中…")
+        // NSImage 非 Sendable，但只在主线程使用；装箱后跨 Task 边界。
+        let bg = UncheckedSendableBox(background)
+        Task {
+            do {
+                let translations = try await translator.translate(sources, to: target)
+                let translatedLines = zip(boxes, translations).map { OCRLine(text: $1, box: $0) }
+                await MainActor.run {
+                    _ = self.showTranslationOverlay(rect: rect, background: bg.value, lines: translatedLines)
+                }
+            } catch {
+                TranslationDebugLog.log("翻译失败: \(error)")
+                await MainActor.run {
+                    Toast.show("翻译失败：\(error.localizedDescription)", tone: .danger)
                 }
             }
         }
     }
 
-    private func showTranslationOverlay(rect: CGRect, background: NSImage, lines: [OCRLine]) {
+    /// 流式路径（DeepSeek）：OCR 一结束就建浮层出骨架行，随后每收到一批完整译文就替换对应行。
+    /// 中途失败 / 超时不丢弃已有结果：保留已完成部分，补一条 warning toast 说明完成了多少行。
+    private func translateStreaming(_ translator: StreamingTranslator,
+                                    sources: [String], boxes: [CGRect],
+                                    rect: CGRect, background: NSImage, target: String) {
+        let overlay = showTranslationOverlay(rect: rect, background: background,
+                                             lines: Self.placeholderLines(for: boxes))
+        let progress = Toast.showPersistent("翻译中…")
+        let partial = StreamingPartialLines(count: sources.count)
+        Task {
+            do {
+                let translations = try await translator.translateStreaming(sources, to: target) { snapshot in
+                    // 引擎保证在主线程回调；这里只刷新已有浮层，不重建窗口。
+                    partial.lines = snapshot
+                    overlay.update(lines: Self.translatedLines(boxes: boxes, texts: snapshot), finished: false)
+                }
+                await MainActor.run {
+                    Toast.dismiss(progress)
+                    partial.lines = translations
+                    overlay.update(lines: Self.translatedLines(boxes: boxes, texts: translations), finished: true)
+                }
+            } catch {
+                TranslationDebugLog.log("流式翻译中断: \(error)")
+                await MainActor.run {
+                    Toast.dismiss(progress)
+                    let done = partial.lines.filter { !$0.isEmpty }.count
+                    overlay.update(lines: Self.translatedLines(boxes: boxes, texts: partial.lines), finished: true)
+                    Toast.show("翻译中断：\(error.localizedDescription)（已完成 \(done)/\(sources.count) 行）", tone: .warning)
+                }
+            }
+        }
+    }
+
+    /// 骨架行：位置来自 OCR，文字先留空，由覆盖层画「…」占位。
+    private static func placeholderLines(for boxes: [CGRect]) -> [OCRLine] {
+        boxes.map { OCRLine(text: "", box: $0) }
+    }
+
+    private static func translatedLines(boxes: [CGRect], texts: [String]) -> [OCRLine] {
+        boxes.enumerated().map { index, box in
+            OCRLine(text: index < texts.count ? texts[index] : "", box: box)
+        }
+    }
+
+    @discardableResult
+    private func showTranslationOverlay(rect: CGRect, background: NSImage, lines: [OCRLine]) -> TranslationOverlayWindow {
         let overlay = TranslationOverlayWindow(regionRect: rect, background: background, lines: lines)
         activeTranslationOverlay = overlay
         overlay.show()
+        return overlay
     }
 
     private func sampleColor(at point: CGPoint) -> NSColor? {
@@ -384,6 +443,16 @@ final class CaptureService {
             ?? {
                 fatalError("Intent Capture requires at least one display")
             }()
+    }
+}
+
+/// 流式翻译的中间结果容器：只在主线程读写（`onLines` 由引擎切回主线程回调），
+/// 用于中断时把已完成的部分交给覆盖层，而不是整块丢弃。
+private final class StreamingPartialLines {
+    var lines: [String]
+
+    init(count: Int) {
+        lines = Array(repeating: "", count: max(count, 0))
     }
 }
 

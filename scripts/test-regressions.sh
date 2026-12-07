@@ -14,6 +14,10 @@ CLIPBOARD_DOCK="$ROOT/Sources/ClipboardDockWindow.swift"
 CLIPBOARD_EDITOR="$ROOT/Sources/ClipboardDockEditorPanel.swift"
 APP_DELEGATE="$ROOT/Sources/AppDelegate.swift"
 MOUSE_MONITOR="$ROOT/Sources/MouseEventMonitor.swift"
+TRANSLATOR="$ROOT/Sources/Translator.swift"
+TRANSLATION_STREAM_PARSER="$ROOT/Sources/TranslationStreamParser.swift"
+TRANSLATION_OVERLAY="$ROOT/Sources/TranslationOverlayWindow.swift"
+APPLE_TRANSLATOR="$ROOT/Sources/AppleTranslator.swift"
 SINGLE_INSTANCE_GUARD="$ROOT/Sources/SingleInstanceGuard.swift"
 
 require_pattern() {
@@ -100,6 +104,39 @@ require_pattern "<key>LSMultipleInstancesProhibited</key>" "$INFO_PLIST" \
 
 require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
   "single-instance protection must not turn the menu bar utility back into a Dock app"
+
+require_pattern "body\\[\"stream\"\\] = true" "$TRANSLATOR" \
+  "DeepSeek translation must request a streaming (SSE) response"
+
+require_pattern "func translateStreaming\\(" "$TRANSLATOR" \
+  "the translator must expose an incremental translation entry point"
+
+require_pattern "for try await line in bytes\\.lines" "$TRANSLATOR" \
+  "streaming translation must consume the SSE response line by line"
+
+require_pattern "SSEDecoder\\.payload\\(from: line\\)" "$TRANSLATOR" \
+  "streaming translation must decode SSE payloads through the tested parser"
+
+require_pattern "StreamingLinesParser\\(\\)" "$TRANSLATOR" \
+  "streaming translation must surface completed lines through StreamingLinesParser"
+
+reject_pattern "translateStreaming" "$APPLE_TRANSLATOR" \
+  "the Apple native engine must stay on its existing whole-result path"
+
+require_pattern "func update\\(lines: \\[OCRLine\\], finished: Bool\\)" "$TRANSLATION_OVERLAY" \
+  "the translation overlay must accept in-place line updates while streaming"
+
+require_pattern "drawSkeletonCard" "$TRANSLATION_OVERLAY" \
+  "lines without a translation yet must be drawn as skeleton rows instead of blank cards"
+
+require_pattern "overlay\\.update\\(lines:" "$CAPTURE_SERVICE" \
+  "the capture service must refresh the existing overlay instead of building a new one per chunk"
+
+require_pattern "已完成 .*done.*sources\\.count.* 行" "$CAPTURE_SERVICE" \
+  "a broken stream must report how many lines were already translated instead of dropping them"
+
+require_pattern "Toast\\.showPersistent\\(\"翻译中…\"\\)" "$CAPTURE_SERVICE" \
+  "streaming translation must show an in-progress toast until the stream finishes"
 
 require_pattern "try VNImageRequestHandler\\(cgImage: cgImage\\)\\.perform\\(\\[request\\]\\)" "$CAPTURE_SERVICE" \
   "OCR must run the Vision request inside do/catch instead of swallowing errors with try?"
@@ -384,5 +421,11 @@ xcrun swiftc \
   "$ROOT/Tests/ClipboardDockSelectionTests.swift" \
   -o "$TEST_BUILD_DIR/ClipboardDockSelectionTests"
 "$TEST_BUILD_DIR/ClipboardDockSelectionTests"
+
+xcrun swiftc \
+  "$TRANSLATION_STREAM_PARSER" \
+  "$ROOT/Tests/TranslationStreamParserTests.swift" \
+  -o "$TEST_BUILD_DIR/TranslationStreamParserTests"
+"$TEST_BUILD_DIR/TranslationStreamParserTests"
 
 echo "regression checks passed."

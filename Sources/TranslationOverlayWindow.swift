@@ -18,6 +18,8 @@ final class TranslationOverlayWindow: NSPanel {
     private static let toolbarHeight: CGFloat = 40
     private static let gap: CGFloat = 10
     private static let minWidth: CGFloat = 240
+    /// 弱引用内容视图：流式更新只改行内容，窗口本身不重建。
+    private weak var overlayView: TranslationOverlayView?
 
     /// - Parameters:
     ///   - regionRect: 选区在全局 AppKit 坐标（左下原点）中的位置与大小。
@@ -65,6 +67,7 @@ final class TranslationOverlayWindow: NSPanel {
                                           lines: lines)
         view.onClose = { [weak self] in self?.close() }
         contentView = view
+        overlayView = view
     }
 
     override var canBecomeKey: Bool { true }
@@ -74,6 +77,12 @@ final class TranslationOverlayWindow: NSPanel {
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
     }
+
+    /// 流式刷新：把覆盖层里的行换成最新快照（骨架行 → 逐行译文），不重建窗口。
+    /// `finished = false` 时空行画骨架「…」，`finished = true` 时不再画骨架。
+    func update(lines: [OCRLine], finished: Bool) {
+        overlayView?.update(lines: lines, finished: finished)
+    }
 }
 
 final class TranslationOverlayView: NSView {
@@ -82,7 +91,9 @@ final class TranslationOverlayView: NSView {
     private let contentRect: CGRect
     private let toolbarRect: CGRect
     private let background: NSImage?
-    private let lines: [OCRLine]
+    private var lines: [OCRLine]
+    /// 流式翻译进行中：还没拿到译文的行先画骨架，避免一片空白。
+    private var isTranslating = true
     private let accent = AppSettings.shared.accentColor
     private var showingOriginal = false
     private weak var compareButton: OverlayPillButton?
@@ -179,13 +190,42 @@ final class TranslationOverlayView: NSView {
 
         let W = contentRect.width
         let H = contentRect.height
-        for line in lines where !line.text.isEmpty {
+        for line in lines {
             let rect = CGRect(x: contentRect.minX + line.box.minX * W,
                               y: contentRect.minY + line.box.minY * H,
                               width: line.box.width * W,
                               height: line.box.height * H).insetBy(dx: -3, dy: -2)
-            drawCard(in: rect, text: line.text)
+            if !line.text.isEmpty {
+                drawCard(in: rect, text: line.text)
+            } else if isTranslating {
+                drawSkeletonCard(in: rect)
+            }
         }
+    }
+
+    /// 流式刷新入口：主线程调用。
+    func update(lines: [OCRLine], finished: Bool) {
+        self.lines = lines
+        self.isTranslating = !finished
+        needsDisplay = true
+    }
+
+    /// 骨架行：译文还没到，先用同一张深色卡片占住原文位置（配色与描边沿用译文卡片，只淡一档）。
+    private func drawSkeletonCard(in rect: CGRect) {
+        guard rect.width > 2, rect.height > 2 else { return }
+        let radius = min(6, rect.height * 0.3)
+        let card = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        NSColor.black.withAlphaComponent(0.60).setFill()
+        card.fill()
+        accent.withAlphaComponent(0.22).setStroke()
+        card.lineWidth = 1
+        card.stroke()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: max(9, min(rect.height * 0.5, 20))),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.45)
+        ]
+        NSString(string: "…").draw(at: CGPoint(x: rect.minX + 4, y: rect.midY - 6), withAttributes: attrs)
     }
 
     /// 单行：毛玻璃感深色圆角卡片盖住原文 + 自适应字号译文。
