@@ -115,6 +115,9 @@ require_pattern "KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\)
 require_pattern "KeychainStore\\.write\\(trimmed, account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
   "saving the DeepSeek API key must write it to the Keychain"
 
+require_pattern "if KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\) == legacy" "$APP_SETTINGS" \
+  "the plaintext fallback must only be deleted after the Keychain write is confirmed"
+
 require_pattern "defaults\\.removeObject\\(forKey: Self\\.legacyDeepSeekAPIKeyDefaultsKey\\)" "$APP_SETTINGS" \
   "the old plaintext key in UserDefaults must be deleted once it has been migrated"
 

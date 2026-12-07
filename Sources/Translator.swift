@@ -323,7 +323,11 @@ enum KeychainStore {
         var attrs = query
         attrs[kSecValueData as String] = data
         attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(attrs as CFDictionary, nil)
+        let status = SecItemAdd(attrs as CFDictionary, nil)
+        if status != errSecSuccess {
+            // 只记状态码，不记内容；写失败时上层还会保留旧存储，不静默丢 Key。
+            NSLog("IntentCapture Keychain: 写入 %@ 失败 status=%d", account, status)
+        }
     }
 
     static func read(account: String) -> String? {

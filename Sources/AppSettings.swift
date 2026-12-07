@@ -165,9 +165,15 @@ final class AppSettings {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !legacy.isEmpty else { return "" }
             KeychainStore.write(legacy, account: Self.deepSeekAPIKeyAccount)
-            defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
-            // 只记状态，不记 Key 本身。
-            NSLog("IntentCapture 设置: API Key 已从 UserDefaults 迁移到 Keychain")
+            // 先确认真的写进 Keychain 再删明文：钥匙串被拒授权时写不进去，
+            // 这时删掉旧值等于直接丢 Key，宁可暂时保留旧存储。
+            if KeychainStore.read(account: Self.deepSeekAPIKeyAccount) == legacy {
+                defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+                // 只记状态，不记 Key 本身。
+                NSLog("IntentCapture 设置: API Key 已从 UserDefaults 迁移到 Keychain")
+            } else {
+                NSLog("IntentCapture 设置: API Key 迁移到 Keychain 未成功，暂时保留旧存储")
+            }
             return legacy
         }
         set {
