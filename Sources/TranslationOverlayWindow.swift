@@ -25,7 +25,8 @@ final class TranslationOverlayWindow: NSPanel {
     ///   - regionRect: 选区在全局 AppKit 坐标（左下原点）中的位置与大小。
     ///   - background: 选区截图，作为覆盖层底图。
     ///   - lines: 每行译文 + 其归一化 box（Vision 坐标，左下原点）。
-    init(regionRect: CGRect, background: NSImage?, lines: [OCRLine]) {
+    ///   - isTranslating: true 表示流式进行中，空行先画骨架「…」。
+    init(regionRect: CGRect, background: NSImage?, lines: [OCRLine], isTranslating: Bool = false) {
         let screen = NSScreen.screens.first { $0.frame.intersects(regionRect) } ?? NSScreen.main
         let screenFrame = screen?.frame ?? regionRect
 
@@ -64,7 +65,8 @@ final class TranslationOverlayWindow: NSPanel {
                                           contentRect: contentRect,
                                           toolbarRect: toolbarRect,
                                           background: background,
-                                          lines: lines)
+                                          lines: lines,
+                                          isTranslating: isTranslating)
         view.onClose = { [weak self] in self?.close() }
         contentView = view
         overlayView = view
@@ -93,16 +95,18 @@ final class TranslationOverlayView: NSView {
     private let background: NSImage?
     private var lines: [OCRLine]
     /// 流式翻译进行中：还没拿到译文的行先画骨架，避免一片空白。
-    private var isTranslating = true
+    private var isTranslating: Bool
     private let accent = AppSettings.shared.accentColor
     private var showingOriginal = false
     private weak var compareButton: OverlayPillButton?
 
-    init(frame: CGRect, contentRect: CGRect, toolbarRect: CGRect, background: NSImage?, lines: [OCRLine]) {
+    init(frame: CGRect, contentRect: CGRect, toolbarRect: CGRect, background: NSImage?,
+         lines: [OCRLine], isTranslating: Bool) {
         self.contentRect = contentRect
         self.toolbarRect = toolbarRect
         self.background = background
         self.lines = lines
+        self.isTranslating = isTranslating
         super.init(frame: frame)
         wantsLayer = true
         buildToolbar()

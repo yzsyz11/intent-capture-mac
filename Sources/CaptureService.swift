@@ -348,7 +348,8 @@ final class CaptureService {
                                     sources: [String], boxes: [CGRect],
                                     rect: CGRect, background: NSImage, target: String) {
         let overlay = showTranslationOverlay(rect: rect, background: background,
-                                             lines: Self.placeholderLines(for: boxes))
+                                             lines: Self.placeholderLines(for: boxes),
+                                             isTranslating: true)
         let progress = Toast.showPersistent("翻译中…")
         let partial = StreamingPartialLines(count: sources.count)
         Task {
@@ -387,8 +388,10 @@ final class CaptureService {
     }
 
     @discardableResult
-    private func showTranslationOverlay(rect: CGRect, background: NSImage, lines: [OCRLine]) -> TranslationOverlayWindow {
-        let overlay = TranslationOverlayWindow(regionRect: rect, background: background, lines: lines)
+    private func showTranslationOverlay(rect: CGRect, background: NSImage, lines: [OCRLine],
+                                        isTranslating: Bool = false) -> TranslationOverlayWindow {
+        let overlay = TranslationOverlayWindow(regionRect: rect, background: background,
+                                               lines: lines, isTranslating: isTranslating)
         activeTranslationOverlay = overlay
         overlay.show()
         return overlay
