@@ -310,7 +310,10 @@ final class DeepSeekTranslator: StreamingTranslator {
 
 /// 极简 Keychain 读写（generic password），用于存 API Key。
 enum KeychainStore {
-    private static let service = "local.intentcapture.mac"
+    /// Keychain service 名：与 bundle id 一致，值保持历史不变（否则已有项会找不到）。
+    /// 做成 `var` 只为让测试把它指到隔离的 service 上，避免测试读写用户真实 Key 项；
+    /// 正式代码不得修改它。
+    static var service = "local.intentcapture.mac"
 
     static func write(_ value: String, account: String) {
         guard let data = value.data(using: .utf8) else { return }
@@ -345,6 +348,19 @@ enum KeychainStore {
             return nil
         }
         return value
+    }
+
+    /// 只判断是否已存在（不取出内容）：给设置页区分「没有 Key」与「有但这次读不出来」用。
+    static func contains(account: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        return SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
     }
 
     static func delete(account: String) {

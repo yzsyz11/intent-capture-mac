@@ -178,14 +178,33 @@ final class AppSettings {
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                KeychainStore.delete(account: Self.deepSeekAPIKeyAccount)
-            } else {
-                KeychainStore.write(trimmed, account: Self.deepSeekAPIKeyAccount)
+            guard !trimmed.isEmpty else {
+                // 空值不是「清除」指令。设置页的 save() 会被目标语言、调试日志、回车提交共用，
+                // 而 Key 字段在钥匙串未解锁 / 授权被拒时本来就是空的；此前这里直接删除 Key，
+                // 用户随手切一次开关就会把 Key 弄丢（真机已踩过）。删除只走 clearDeepSeekAPIKey()。
+                NSLog("IntentCapture 设置: 收到空 API Key 写入，保留已存 Key")
+                return
             }
-            // 保存或清除时都顺手清掉历史明文，避免旧值回流。
+            KeychainStore.write(trimmed, account: Self.deepSeekAPIKeyAccount)
+            // 保存时顺手清掉历史明文，避免旧值回流。
             defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
         }
+    }
+
+    /// 显式清除 API Key：**唯一**会删除 Key 的入口，只有用户在设置页点「清除」并确认后才会调用。
+    func clearDeepSeekAPIKey() {
+        KeychainStore.delete(account: Self.deepSeekAPIKeyAccount)
+        defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+        NSLog("IntentCapture 设置: API Key 已按用户要求清除")
+    }
+
+    /// 是否已经存过 Key（只看存在性，不取出内容）。
+    /// 设置页用它区分「从没填过」与「有但这次没读出来」，避免把读失败当成用户清空。
+    var hasStoredDeepSeekAPIKey: Bool {
+        if KeychainStore.contains(account: Self.deepSeekAPIKeyAccount) { return true }
+        let legacy = (defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return !legacy.isEmpty
     }
 
     /// 启动早期主动跑一次 Key 迁移。

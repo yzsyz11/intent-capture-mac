@@ -19,6 +19,7 @@ TRANSLATION_STREAM_PARSER="$ROOT/Sources/TranslationStreamParser.swift"
 TRANSLATION_OVERLAY="$ROOT/Sources/TranslationOverlayWindow.swift"
 APPLE_TRANSLATOR="$ROOT/Sources/AppleTranslator.swift"
 APP_SETTINGS="$ROOT/Sources/AppSettings.swift"
+HOME_WINDOW="$ROOT/Sources/HomeWindow.swift"
 SINGLE_INSTANCE_GUARD="$ROOT/Sources/SingleInstanceGuard.swift"
 
 require_pattern() {
@@ -109,6 +110,44 @@ require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
 require_pattern "body\\[\"stream\"\\] = true" "$TRANSLATOR" \
   "DeepSeek translation must request a streaming (SSE) response"
 
+require_pattern "收到空 API Key 写入，保留已存 Key" "$APP_SETTINGS" \
+  "the key setter must refuse an empty write instead of deleting the stored key"
+
+require_pattern "func clearDeepSeekAPIKey\\(\\)" "$APP_SETTINGS" \
+  "deleting the API key must have its own explicit entry point"
+
+require_pattern "var hasStoredDeepSeekAPIKey: Bool" "$APP_SETTINGS" \
+  "settings must be able to tell 'no key' apart from 'key exists but could not be read'"
+
+require_pattern "KeychainStore\\.contains\\(account:" "$APP_SETTINGS" \
+  "the existence check must query the Keychain without reading the secret value"
+
+require_pattern "let typedKey = apiKey\\.stringValue\\.trimmingCharacters\\(in: \\.whitespacesAndNewlines\\)" "$HOME_WINDOW" \
+  "settings save must read the key field into a trimmed local value"
+
+reject_pattern "settings\\.deepSeekAPIKey = apiKey\\.stringValue" "$HOME_WINDOW" \
+  "settings save must not write the raw key field back (an empty or unreadable field would wipe the key)"
+
+require_pattern "if typedKey\\.isEmpty" "$HOME_WINDOW" \
+  "settings save must branch on an empty key field before touching the stored key"
+
+require_pattern "settings\\.hasStoredDeepSeekAPIKey" "$HOME_WINDOW" \
+  "settings save and the key field must consult whether a key is already stored"
+
+require_pattern "已存在，未显示" "$HOME_WINDOW" \
+  "the key field must say a stored key exists but is not readable instead of looking empty"
+
+require_pattern "settings\\.clearDeepSeekAPIKey\\(\\)" "$HOME_WINDOW" \
+  "only the explicit clear action may delete the stored key"
+
+DELETE_COUNT="$(grep -c 'KeychainStore\.delete(account: Self\.deepSeekAPIKeyAccount)' "$APP_SETTINGS" || true)"
+CLEAR_LINE="$(grep -n 'func clearDeepSeekAPIKey()' "$APP_SETTINGS" | head -1 | cut -d: -f1)"
+DELETE_LINE="$(grep -n 'KeychainStore\.delete(account: Self\.deepSeekAPIKeyAccount)' "$APP_SETTINGS" | head -1 | cut -d: -f1)"
+if [[ "$DELETE_COUNT" -ne 1 || -z "$CLEAR_LINE" || -z "$DELETE_LINE" || "$DELETE_LINE" -le "$CLEAR_LINE" ]]; then
+  echo "FAIL: the API key must only be deleted inside clearDeepSeekAPIKey(), never from the setter" >&2
+  exit 1
+fi
+
 require_pattern "KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
   "the DeepSeek API key must be read back from the Keychain, not from UserDefaults"
 
@@ -140,7 +179,7 @@ reject_pattern "defaults\\.set\\([^)]*forKey: \"deepSeekAPIKey\"\)" "$APP_SETTIN
 reject_pattern "KeychainStore\\.delete\\(account: \"deepseek\\.apiKey\"\)" "$APP_SETTINGS" \
   "the old launch-time Keychain wipe must stay removed, otherwise the key cannot persist"
 
-require_pattern "private static let service = \"local\\.intentcapture\\.mac\"" "$TRANSLATOR" \
+require_pattern "static var service = \"local\\.intentcapture\\.mac\"" "$TRANSLATOR" \
   "the Keychain service name must stay unchanged so existing keys keep matching"
 
 require_pattern "func translateStreaming\\(" "$TRANSLATOR" \
