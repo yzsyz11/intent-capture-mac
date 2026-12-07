@@ -115,6 +115,19 @@ require_pattern "KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\)
 require_pattern "KeychainStore\\.write\\(trimmed, account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
   "saving the DeepSeek API key must write it to the Keychain"
 
+require_pattern "func migrateLegacyAPIKeyIfNeeded\\(\\)" "$APP_SETTINGS" \
+  "settings must expose an explicit startup migration entry for the legacy plaintext key"
+
+require_pattern "settings\\.migrateLegacyAPIKeyIfNeeded\\(\\)" "$APP_DELEGATE" \
+  "app launch must trigger the legacy key migration instead of waiting for the settings page"
+
+MIGRATE_LINE="$(grep -n 'settings\.migrateLegacyAPIKeyIfNeeded()' "$APP_DELEGATE" | head -1 | cut -d: -f1)"
+HOTKEY_LINE="$(grep -n 'registerHotkeys()' "$APP_DELEGATE" | head -1 | cut -d: -f1)"
+if [[ -z "$MIGRATE_LINE" || -z "$HOTKEY_LINE" || "$MIGRATE_LINE" -ge "$HOTKEY_LINE" ]]; then
+  echo "FAIL: legacy API key migration must run at the very start of launch, before hotkeys and monitors are registered" >&2
+  exit 1
+fi
+
 require_pattern "if KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\) == legacy" "$APP_SETTINGS" \
   "the plaintext fallback must only be deleted after the Keychain write is confirmed"
 

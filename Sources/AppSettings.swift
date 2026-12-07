@@ -188,6 +188,30 @@ final class AppSettings {
         }
     }
 
+    /// 启动早期主动跑一次 Key 迁移。
+    ///
+    /// 迁移逻辑本身在 `deepSeekAPIKey` 的 getter 里，但那条路径只有「打开设置页」或
+    /// 「发起一次翻译」才会被走到：用户装上后只看不翻，旧版明文就会长期躺在 plist 里。
+    /// 这里在启动时主动读一次，让第一次启动就完成迁移并删掉 UserDefaults 里的明文。
+    /// 失败时（钥匙串不可用 / 被拒授权）getter 会保留旧值，下次启动再试，不会丢 Key。
+    func migrateLegacyAPIKeyIfNeeded() {
+        guard let legacyRaw = defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) else { return }
+        let legacy = legacyRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !legacy.isEmpty else {
+            // 旧版留下的空值/纯空格没有迁移价值，直接清掉。
+            defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+            return
+        }
+
+        _ = deepSeekAPIKey   // 读一次即触发 getter 里的迁移（内含写入校验）
+
+        if defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) == nil {
+            NSLog("IntentCapture 设置: 启动时完成 API Key 明文迁移")
+        } else {
+            NSLog("IntentCapture 设置: 启动时 API Key 迁移未完成，保留旧值待下次重试")
+        }
+    }
+
     /// 翻译调试日志开关：开启后把请求/返回/错误写进日志文件，便于排查错译漏译。
     var translationDebugLogEnabled: Bool {
         get { defaults.bool(forKey: "translationDebugLogEnabled") }

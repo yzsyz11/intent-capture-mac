@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var aboutWindow: AboutWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 启动即迁移旧版明文 API Key：不能等用户打开设置页或做一次翻译，
+        // 否则明文会一直留在 UserDefaults 里（详见 AppSettings.migrateLegacyAPIKeyIfNeeded）。
+        settings.migrateLegacyAPIKeyIfNeeded()
         setupMainMenu()
         setupStatusItem()
         registerHotkeys()
