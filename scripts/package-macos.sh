@@ -36,6 +36,7 @@ cp "$ROOT"/Assets/icon/*.png "$RESOURCES/"
 SOURCES=(
   "$ROOT/Sources/AppSettings.swift"
   "$ROOT/Sources/PermissionState.swift"
+  "$ROOT/Sources/SingleInstanceGuard.swift"
   "$ROOT/Sources/PermissionHealer.swift"
   "$ROOT/Sources/OnboardingWindow.swift"
   "$ROOT/Sources/AboutWindow.swift"

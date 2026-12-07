@@ -14,6 +14,7 @@ CLIPBOARD_DOCK="$ROOT/Sources/ClipboardDockWindow.swift"
 CLIPBOARD_EDITOR="$ROOT/Sources/ClipboardDockEditorPanel.swift"
 APP_DELEGATE="$ROOT/Sources/AppDelegate.swift"
 MOUSE_MONITOR="$ROOT/Sources/MouseEventMonitor.swift"
+SINGLE_INSTANCE_GUARD="$ROOT/Sources/SingleInstanceGuard.swift"
 
 require_pattern() {
   local pattern="$1"
@@ -93,6 +94,27 @@ require_pattern "NSEvent\\.addLocalMonitorForEvents\\(matching: \\.keyDown" "$GL
 
 require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
   "Intent Capture must be a menu bar utility that stays out of the Dock"
+
+require_pattern "<key>LSMultipleInstancesProhibited</key>" "$INFO_PLIST" \
+  "Info.plist must tell LaunchServices to allow only one instance of the app"
+
+require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
+  "single-instance protection must not turn the menu bar utility back into a Dock app"
+
+require_pattern "SingleInstanceGuard\\.activateExistingInstanceIfNeeded\\(\\)" "$MAIN_SWIFT" \
+  "main must run the single-instance guard before creating the AppDelegate"
+
+require_pattern "NSRunningApplication\\.runningApplications\\(withBundleIdentifier: bundleID\\)" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must look for another process with the same bundle id"
+
+require_pattern "processIdentifier != currentPID" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must exclude the current process from the peer list"
+
+require_pattern "activate\\(options: \\[\\.activateIgnoringOtherApps\\]\\)" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must activate the existing instance instead of quietly doing nothing"
+
+reject_pattern "NSApp\\.run\\(\\)|app\\.run\\(\\)" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must not run its own event loop"
 
 require_pattern "app\\.setActivationPolicy\\(\\.accessory\\)" "$MAIN_SWIFT" \
   "Intent Capture must launch without adding a Dock icon"
