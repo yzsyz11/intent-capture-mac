@@ -10,10 +10,7 @@ final class AppSettings {
         .homeDirectoryForCurrentUser
         .appendingPathComponent("Downloads/截图", isDirectory: true)
 
-    private init() {
-        // 一次性清理旧的 Keychain 项：ad-hoc 每次重签名身份都变，旧 key 会让系统在读取时反复弹钥匙串授权。
-        KeychainStore.delete(account: "deepseek.apiKey")
-    }
+    private init() {}
 
     var recentAction: CaptureAction {
         get {
@@ -147,16 +144,90 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: "translationTargetLanguage") }
     }
 
-    /// DeepSeek API Key。改存 UserDefaults（本地明文）：Keychain 在 ad-hoc 重签后会反复弹授权，个人工具下不值当。
+    /// DeepSeek API Key 的 Keychain 账户名（service 沿用 `KeychainStore` 里的 bundle id，保持不变）。
+    static let deepSeekAPIKeyAccount = "deepseek.apiKey"
+    /// 旧版本明文存 UserDefaults 用的键。只用于一次性迁移，迁完立即删除。
+    private static let legacyDeepSeekAPIKeyDefaultsKey = "deepSeekAPIKey"
+
+    /// DeepSeek API Key：存 Keychain（generic password），不再明文落 UserDefaults。
+    ///
+    /// 迁移：首次读取时若 Keychain 里没有，而 UserDefaults 还留着旧版明文值，
+    /// 就把它写进 Keychain 并删掉 UserDefaults 里的明文（此后只以 Keychain 为准）。
+    /// 注意：`AppSettings.init` 里原来"每次启动删一次 Keychain 项"的清理已经移除——
+    /// 那条逻辑会让 Key 永远存不住，与这里冲突。
     var deepSeekAPIKey: String {
-        get { defaults.string(forKey: "deepSeekAPIKey") ?? "" }
+        get {
+            if let stored = KeychainStore.read(account: Self.deepSeekAPIKeyAccount) {
+                let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+            let legacy = (defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !legacy.isEmpty else { return "" }
+            KeychainStore.write(legacy, account: Self.deepSeekAPIKeyAccount)
+            // 先确认真的写进 Keychain 再删明文：钥匙串被拒授权时写不进去，
+            // 这时删掉旧值等于直接丢 Key，宁可暂时保留旧存储。
+            if KeychainStore.read(account: Self.deepSeekAPIKeyAccount) == legacy {
+                defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+                // 只记状态，不记 Key 本身。
+                NSLog("IntentCapture 设置: API Key 已从 UserDefaults 迁移到 Keychain")
+            } else {
+                NSLog("IntentCapture 设置: API Key 迁移到 Keychain 未成功，暂时保留旧存储")
+            }
+            return legacy
+        }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                defaults.removeObject(forKey: "deepSeekAPIKey")
-            } else {
-                defaults.set(trimmed, forKey: "deepSeekAPIKey")
+            guard !trimmed.isEmpty else {
+                // 空值不是「清除」指令。设置页的 save() 会被目标语言、调试日志、回车提交共用，
+                // 而 Key 字段在钥匙串未解锁 / 授权被拒时本来就是空的；此前这里直接删除 Key，
+                // 用户随手切一次开关就会把 Key 弄丢（真机已踩过）。删除只走 clearDeepSeekAPIKey()。
+                NSLog("IntentCapture 设置: 收到空 API Key 写入，保留已存 Key")
+                return
             }
+            KeychainStore.write(trimmed, account: Self.deepSeekAPIKeyAccount)
+            // 保存时顺手清掉历史明文，避免旧值回流。
+            defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+        }
+    }
+
+    /// 显式清除 API Key：**唯一**会删除 Key 的入口，只有用户在设置页点「清除」并确认后才会调用。
+    func clearDeepSeekAPIKey() {
+        KeychainStore.delete(account: Self.deepSeekAPIKeyAccount)
+        defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+        NSLog("IntentCapture 设置: API Key 已按用户要求清除")
+    }
+
+    /// 是否已经存过 Key（只看存在性，不取出内容）。
+    /// 设置页用它区分「从没填过」与「有但这次没读出来」，避免把读失败当成用户清空。
+    var hasStoredDeepSeekAPIKey: Bool {
+        if KeychainStore.contains(account: Self.deepSeekAPIKeyAccount) { return true }
+        let legacy = (defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return !legacy.isEmpty
+    }
+
+    /// 启动早期主动跑一次 Key 迁移。
+    ///
+    /// 迁移逻辑本身在 `deepSeekAPIKey` 的 getter 里，但那条路径只有「打开设置页」或
+    /// 「发起一次翻译」才会被走到：用户装上后只看不翻，旧版明文就会长期躺在 plist 里。
+    /// 这里在启动时主动读一次，让第一次启动就完成迁移并删掉 UserDefaults 里的明文。
+    /// 失败时（钥匙串不可用 / 被拒授权）getter 会保留旧值，下次启动再试，不会丢 Key。
+    func migrateLegacyAPIKeyIfNeeded() {
+        guard let legacyRaw = defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) else { return }
+        let legacy = legacyRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !legacy.isEmpty else {
+            // 旧版留下的空值/纯空格没有迁移价值，直接清掉。
+            defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+            return
+        }
+
+        _ = deepSeekAPIKey   // 读一次即触发 getter 里的迁移（内含写入校验）
+
+        if defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) == nil {
+            NSLog("IntentCapture 设置: 启动时完成 API Key 明文迁移")
+        } else {
+            NSLog("IntentCapture 设置: 启动时 API Key 迁移未完成，保留旧值待下次重试")
         }
     }
 

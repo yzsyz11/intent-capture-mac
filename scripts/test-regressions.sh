@@ -14,6 +14,13 @@ CLIPBOARD_DOCK="$ROOT/Sources/ClipboardDockWindow.swift"
 CLIPBOARD_EDITOR="$ROOT/Sources/ClipboardDockEditorPanel.swift"
 APP_DELEGATE="$ROOT/Sources/AppDelegate.swift"
 MOUSE_MONITOR="$ROOT/Sources/MouseEventMonitor.swift"
+TRANSLATOR="$ROOT/Sources/Translator.swift"
+TRANSLATION_STREAM_PARSER="$ROOT/Sources/TranslationStreamParser.swift"
+TRANSLATION_OVERLAY="$ROOT/Sources/TranslationOverlayWindow.swift"
+APPLE_TRANSLATOR="$ROOT/Sources/AppleTranslator.swift"
+APP_SETTINGS="$ROOT/Sources/AppSettings.swift"
+HOME_WINDOW="$ROOT/Sources/HomeWindow.swift"
+SINGLE_INSTANCE_GUARD="$ROOT/Sources/SingleInstanceGuard.swift"
 
 require_pattern() {
   local pattern="$1"
@@ -93,6 +100,162 @@ require_pattern "NSEvent\\.addLocalMonitorForEvents\\(matching: \\.keyDown" "$GL
 
 require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
   "Intent Capture must be a menu bar utility that stays out of the Dock"
+
+require_pattern "<key>LSMultipleInstancesProhibited</key>" "$INFO_PLIST" \
+  "Info.plist must tell LaunchServices to allow only one instance of the app"
+
+require_pattern "<key>LSUIElement</key>" "$INFO_PLIST" \
+  "single-instance protection must not turn the menu bar utility back into a Dock app"
+
+require_pattern "body\\[\"stream\"\\] = true" "$TRANSLATOR" \
+  "DeepSeek translation must request a streaming (SSE) response"
+
+require_pattern "收到空 API Key 写入，保留已存 Key" "$APP_SETTINGS" \
+  "the key setter must refuse an empty write instead of deleting the stored key"
+
+require_pattern "func clearDeepSeekAPIKey\\(\\)" "$APP_SETTINGS" \
+  "deleting the API key must have its own explicit entry point"
+
+require_pattern "var hasStoredDeepSeekAPIKey: Bool" "$APP_SETTINGS" \
+  "settings must be able to tell 'no key' apart from 'key exists but could not be read'"
+
+require_pattern "KeychainStore\\.contains\\(account:" "$APP_SETTINGS" \
+  "the existence check must query the Keychain without reading the secret value"
+
+require_pattern "let typedKey = apiKey\\.stringValue\\.trimmingCharacters\\(in: \\.whitespacesAndNewlines\\)" "$HOME_WINDOW" \
+  "settings save must read the key field into a trimmed local value"
+
+reject_pattern "settings\\.deepSeekAPIKey = apiKey\\.stringValue" "$HOME_WINDOW" \
+  "settings save must not write the raw key field back (an empty or unreadable field would wipe the key)"
+
+require_pattern "if typedKey\\.isEmpty" "$HOME_WINDOW" \
+  "settings save must branch on an empty key field before touching the stored key"
+
+require_pattern "settings\\.hasStoredDeepSeekAPIKey" "$HOME_WINDOW" \
+  "settings save and the key field must consult whether a key is already stored"
+
+require_pattern "已存在，未显示" "$HOME_WINDOW" \
+  "the key field must say a stored key exists but is not readable instead of looking empty"
+
+require_pattern "settings\\.clearDeepSeekAPIKey\\(\\)" "$HOME_WINDOW" \
+  "only the explicit clear action may delete the stored key"
+
+DELETE_COUNT="$(grep -c 'KeychainStore\.delete(account: Self\.deepSeekAPIKeyAccount)' "$APP_SETTINGS" || true)"
+CLEAR_LINE="$(grep -n 'func clearDeepSeekAPIKey()' "$APP_SETTINGS" | head -1 | cut -d: -f1)"
+DELETE_LINE="$(grep -n 'KeychainStore\.delete(account: Self\.deepSeekAPIKeyAccount)' "$APP_SETTINGS" | head -1 | cut -d: -f1)"
+if [[ "$DELETE_COUNT" -ne 1 || -z "$CLEAR_LINE" || -z "$DELETE_LINE" || "$DELETE_LINE" -le "$CLEAR_LINE" ]]; then
+  echo "FAIL: the API key must only be deleted inside clearDeepSeekAPIKey(), never from the setter" >&2
+  exit 1
+fi
+
+require_pattern "KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
+  "the DeepSeek API key must be read back from the Keychain, not from UserDefaults"
+
+require_pattern "KeychainStore\\.write\\(trimmed, account: Self\\.deepSeekAPIKeyAccount\\)" "$APP_SETTINGS" \
+  "saving the DeepSeek API key must write it to the Keychain"
+
+require_pattern "func migrateLegacyAPIKeyIfNeeded\\(\\)" "$APP_SETTINGS" \
+  "settings must expose an explicit startup migration entry for the legacy plaintext key"
+
+require_pattern "settings\\.migrateLegacyAPIKeyIfNeeded\\(\\)" "$APP_DELEGATE" \
+  "app launch must trigger the legacy key migration instead of waiting for the settings page"
+
+MIGRATE_LINE="$(grep -n 'settings\.migrateLegacyAPIKeyIfNeeded()' "$APP_DELEGATE" | head -1 | cut -d: -f1)"
+HOTKEY_LINE="$(grep -n 'registerHotkeys()' "$APP_DELEGATE" | head -1 | cut -d: -f1)"
+if [[ -z "$MIGRATE_LINE" || -z "$HOTKEY_LINE" || "$MIGRATE_LINE" -ge "$HOTKEY_LINE" ]]; then
+  echo "FAIL: legacy API key migration must run at the very start of launch, before hotkeys and monitors are registered" >&2
+  exit 1
+fi
+
+require_pattern "if KeychainStore\\.read\\(account: Self\\.deepSeekAPIKeyAccount\\) == legacy" "$APP_SETTINGS" \
+  "the plaintext fallback must only be deleted after the Keychain write is confirmed"
+
+require_pattern "defaults\\.removeObject\\(forKey: Self\\.legacyDeepSeekAPIKeyDefaultsKey\\)" "$APP_SETTINGS" \
+  "the old plaintext key in UserDefaults must be deleted once it has been migrated"
+
+reject_pattern "defaults\\.set\\([^)]*forKey: \"deepSeekAPIKey\"\)" "$APP_SETTINGS" \
+  "the DeepSeek API key must never be written back to UserDefaults in plaintext"
+
+reject_pattern "KeychainStore\\.delete\\(account: \"deepseek\\.apiKey\"\)" "$APP_SETTINGS" \
+  "the old launch-time Keychain wipe must stay removed, otherwise the key cannot persist"
+
+require_pattern "static var service = \"local\\.intentcapture\\.mac\"" "$TRANSLATOR" \
+  "the Keychain service name must stay unchanged so existing keys keep matching"
+
+require_pattern "func translateStreaming\\(" "$TRANSLATOR" \
+  "the translator must expose an incremental translation entry point"
+
+require_pattern "for try await line in bytes\\.lines" "$TRANSLATOR" \
+  "streaming translation must consume the SSE response line by line"
+
+require_pattern "SSEDecoder\\.payload\\(from: line\\)" "$TRANSLATOR" \
+  "streaming translation must decode SSE payloads through the tested parser"
+
+require_pattern "StreamingLinesParser\\(\\)" "$TRANSLATOR" \
+  "streaming translation must surface completed lines through StreamingLinesParser"
+
+reject_pattern "translateStreaming" "$APPLE_TRANSLATOR" \
+  "the Apple native engine must stay on its existing whole-result path"
+
+require_pattern "func update\\(lines: \\[OCRLine\\], finished: Bool\\)" "$TRANSLATION_OVERLAY" \
+  "the translation overlay must accept in-place line updates while streaming"
+
+require_pattern "drawSkeletonCard" "$TRANSLATION_OVERLAY" \
+  "lines without a translation yet must be drawn as skeleton rows instead of blank cards"
+
+require_pattern "overlay\\.update\\(lines:" "$CAPTURE_SERVICE" \
+  "the capture service must refresh the existing overlay instead of building a new one per chunk"
+
+require_pattern "已完成 .*done.*sources\\.count.* 行" "$CAPTURE_SERVICE" \
+  "a broken stream must report how many lines were already translated instead of dropping them"
+
+require_pattern "Toast\\.showPersistent\\(\"翻译中…\"\\)" "$CAPTURE_SERVICE" \
+  "streaming translation must show an in-progress toast until the stream finishes"
+
+require_pattern "try VNImageRequestHandler\\(cgImage: cgImage\\)\\.perform\\(\\[request\\]\\)" "$CAPTURE_SERVICE" \
+  "OCR must run the Vision request inside do/catch instead of swallowing errors with try?"
+
+reject_pattern "try\\? VNImageRequestHandler" "$CAPTURE_SERVICE" \
+  "OCR failures must not be swallowed by try? — the user needs a toast and a log entry"
+
+require_pattern "TranslationDebugLog\\.ocr\\(" "$CAPTURE_SERVICE" \
+  "OCR failures and timings must be written to the translation/OCR log"
+
+require_pattern "recognitionLevel = \\.accurate" "$CAPTURE_SERVICE" \
+  "OCR must keep using the accurate recognition level"
+
+require_pattern "static let recognitionLanguages = \\[\"zh-Hans\", \"zh-Hant\", \"en-US\"\\]" "$CAPTURE_SERVICE" \
+  "OCR language configuration must stay a single source of truth"
+
+reject_pattern "request\\.automaticallyDetectsLanguage" "$CAPTURE_SERVICE" \
+  "OCR must keep exactly one language strategy: a fixed language list, not automatic detection on top of it"
+
+require_pattern "func prewarmOCR\\(\\)" "$CAPTURE_SERVICE" \
+  "Vision must be warmed up once in the background after launch"
+
+require_pattern "captureService\\.prewarmOCR\\(\\)" "$APP_DELEGATE" \
+  "app launch must trigger the one-time Vision warm-up"
+
+require_pattern "Toast\\.showPersistent\\(\"识别中…\"\\)" "$CAPTURE_SERVICE" \
+  "OCR must show a persistent in-progress toast while it runs"
+
+require_pattern "Toast\\.dismiss\\(progress\\)" "$CAPTURE_SERVICE" \
+  "the OCR in-progress toast must be replaced once the result or the error arrives"
+
+require_pattern "SingleInstanceGuard\\.activateExistingInstanceIfNeeded\\(\\)" "$MAIN_SWIFT" \
+  "main must run the single-instance guard before creating the AppDelegate"
+
+require_pattern "NSRunningApplication\\.runningApplications\\(withBundleIdentifier: bundleID\\)" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must look for another process with the same bundle id"
+
+require_pattern "processIdentifier != currentPID" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must exclude the current process from the peer list"
+
+require_pattern "activate\\(options: \\[\\.activateIgnoringOtherApps\\]\\)" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must activate the existing instance instead of quietly doing nothing"
+
+reject_pattern "NSApp\\.run\\(\\)|app\\.run\\(\\)" "$SINGLE_INSTANCE_GUARD" \
+  "single-instance guard must not run its own event loop"
 
 require_pattern "app\\.setActivationPolicy\\(\\.accessory\\)" "$MAIN_SWIFT" \
   "Intent Capture must launch without adding a Dock icon"
@@ -332,5 +495,11 @@ xcrun swiftc \
   "$ROOT/Tests/ClipboardDockSelectionTests.swift" \
   -o "$TEST_BUILD_DIR/ClipboardDockSelectionTests"
 "$TEST_BUILD_DIR/ClipboardDockSelectionTests"
+
+xcrun swiftc \
+  "$TRANSLATION_STREAM_PARSER" \
+  "$ROOT/Tests/TranslationStreamParserTests.swift" \
+  -o "$TEST_BUILD_DIR/TranslationStreamParserTests"
+"$TEST_BUILD_DIR/TranslationStreamParserTests"
 
 echo "regression checks passed."

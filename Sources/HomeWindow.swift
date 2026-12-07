@@ -887,6 +887,7 @@ final class FeaturesSectionView: NSView {
     private let enginePicker = EnginePicker(frame: .zero)
     private let targetLanguage = NSPopUpButton()
     private let apiKey = SecretKeyField(frame: .zero)
+    private let clearKeyButton = NSButton()
     private let debugSwitch = GlassSwitch(frame: .zero)
     private let translationCard = SettingsCard()
     private let keyCard = SettingsCard()
@@ -944,12 +945,21 @@ final class FeaturesSectionView: NSView {
         debugSwitch.target = self
         debugSwitch.action = #selector(save)
 
-        apiKey.stringValue = settings.deepSeekAPIKey
-        apiKey.placeholderString = "粘贴 API Key（sk-…）"
+        // Key 字段：只有用户主动输入新 Key 才写 Keychain；空字段一律当「保持不变」。
+        // 读不出 Key（钥匙串未解锁 / 授权被拒）时用占位写明「已存在，未显示」，不制造「被清空」的假象。
         apiKey.translatesAutoresizingMaskIntoConstraints = false
         apiKey.widthAnchor.constraint(equalToConstant: 200).isActive = true
         apiKey.heightAnchor.constraint(equalToConstant: 28).isActive = true
         apiKey.onCommit = { [weak self] in self?.save() }
+
+        clearKeyButton.title = "清除"
+        clearKeyButton.bezelStyle = .rounded
+        clearKeyButton.controlSize = .small
+        clearKeyButton.target = self
+        clearKeyButton.action = #selector(clearAPIKey)
+        let keyTrailing = NSStackView(views: [apiKey, clearKeyButton])
+        keyTrailing.spacing = 8
+        refreshKeyField(prefill: true)
 
         translationCard.addRow(SettingRow.make(title: "翻译引擎", control: enginePicker))
         translationCard.addRow(SettingRow.make(title: "目标语言", control: targetLanguage))
@@ -957,7 +967,7 @@ final class FeaturesSectionView: NSView {
         addGroup(col, header: "区域翻译", card: translationCard)
 
         // API Key 作为独立可隐藏卡（A 方案：选中 DeepSeek 才就地展开），避免分隔线插入手术。
-        keyCard.addRow(SettingRow.make(title: "API Key", control: apiKey))
+        keyCard.addRow(SettingRow.make(title: "API Key", control: keyTrailing))
         col.addArrangedSubview(keyCard)
         keyCard.leadingAnchor.constraint(equalTo: col.leadingAnchor).isActive = true
         keyCard.trailingAnchor.constraint(equalTo: col.trailingAnchor).isActive = true
@@ -976,14 +986,61 @@ final class FeaturesSectionView: NSView {
     /// A 方案：DeepSeek 才展开 API Key 卡。
     private func rebuildKeyRow() {
         keyCard.isHidden = !settings.translationEngine.needsAPIKey
+        refreshKeyField()
         refreshKeyWarning()
     }
 
-    /// DeepSeek 且未填 Key 时提示区域翻译不可用。
+    /// 按当前状态刷新 Key 输入区：能读到 Key 就预填，读不到就明确标出「已存在，未显示」，
+    /// 绝不让一个空框被后续 save() 当成用户清空。
+    /// - Parameter prefill: 是否把读到的 Key 填进输入框（只在构建界面时做一次）。
+    private func refreshKeyField(prefill: Bool = false) {
+        let stored = settings.deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if prefill {
+            apiKey.stringValue = stored
+        }
+        if !stored.isEmpty {
+            apiKey.placeholderString = "留空则沿用已保存的 Key"
+        } else if settings.hasStoredDeepSeekAPIKey {
+            apiKey.placeholderString = "已存在，未显示（留空则保持不变）"
+        } else {
+            apiKey.placeholderString = "粘贴 API Key（sk-…）"
+        }
+        clearKeyButton.isEnabled = !stored.isEmpty || settings.hasStoredDeepSeekAPIKey
+    }
+
+    /// DeepSeek 且确实没有 Key 时提示区域翻译不可用；
+    /// 若 Key 存在但这次读不出来，提示改成「暂时读不到」而不是「未填」，避免误导用户重填。
     private func refreshKeyWarning() {
         let needsKey = settings.translationEngine.needsAPIKey
         let empty = settings.deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        keyWarning.isHidden = !(needsKey && empty)
+        guard needsKey, empty else {
+            keyWarning.isHidden = true
+            return
+        }
+        keyWarning.stringValue = settings.hasStoredDeepSeekAPIKey
+            ? "已保存的 Key 这次读不到（可能钥匙串未解锁），留空保存不会删除它"
+            : "未填 API Key，区域翻译暂不可用"
+        keyWarning.isHidden = false
+    }
+
+    /// 显式清除：本页唯一会删除 Key 的入口，点之前先确认（破坏性操作不做默认按钮）。
+    @objc private func clearAPIKey() {
+        guard settings.hasStoredDeepSeekAPIKey else {
+            Toast.show("当前没有已保存的 Key", tone: .info)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "清除 API Key？"
+        alert.informativeText = "清除后区域翻译不可用，需要重新粘贴 Key。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "清除")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
+        settings.clearDeepSeekAPIKey()
+        apiKey.stringValue = ""
+        refreshKeyField()
+        refreshKeyWarning()
+        Toast.show("已清除 API Key", tone: .success)
     }
 
     @objc private func toggleClipboard() {
@@ -999,13 +1056,23 @@ final class FeaturesSectionView: NSView {
     }
 
     @objc private func save() {
-        settings.deepSeekAPIKey = apiKey.stringValue
+        // 空字段绝不等于「清除 Key」：save() 同时被目标语言、调试日志、回车提交复用，
+        // 而 Key 字段在钥匙串未解锁或授权被拒时本来就是空的。此前这里无条件写回空值，
+        // 会走 setter 的删除分支把 Key 删掉（真机已踩过）。删除只走 clearAPIKey()。
+        let typedKey = apiKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keepsStoredKey = typedKey.isEmpty && settings.hasStoredDeepSeekAPIKey
+        if typedKey.isEmpty {
+            TranslationDebugLog.log("设置保存：API Key 字段为空，保留已存 Key 不覆盖")
+        } else {
+            settings.deepSeekAPIKey = typedKey
+        }
         settings.translationTargetLanguage = targetLanguage.titleOfSelectedItem ?? "中文（简体）"
         settings.translationDebugLogEnabled = debugSwitch.isOn
         enginePicker.reload()
+        refreshKeyField()
         refreshKeyWarning()
         onSave()
-        Toast.show("设置已保存", tone: .success)
+        Toast.show(keepsStoredKey ? "设置已保存（Key 已保留）" : "设置已保存", tone: .success)
     }
 }
 
