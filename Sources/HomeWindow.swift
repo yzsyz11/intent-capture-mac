@@ -78,7 +78,7 @@ final class HomeWindowView: NSView {
     private let dashboard: DashboardSectionView
     private let savingSection: SavingSectionView
     private let triggerSection: TriggerSectionView
-    private let featuresSection: FeaturesSectionView
+    private let makeFeaturesSection: () -> FeaturesSectionView
     private let appearanceSection: AppearanceSectionView
     private var sections: [HomeSection: NSView] = [:]
     private var current: HomeSection = .action
@@ -90,7 +90,7 @@ final class HomeWindowView: NSView {
         dashboard = DashboardSectionView(settings: settings)
         savingSection = SavingSectionView(settings: settings, onSave: onSettingsSaved)
         triggerSection = TriggerSectionView(settings: settings, onSave: onSettingsSaved, onHeal: onHeal, onHotkeyRecording: onHotkeyRecording)
-        featuresSection = FeaturesSectionView(settings: settings, onSave: onSettingsSaved)
+        makeFeaturesSection = { FeaturesSectionView(settings: settings, onSave: onSettingsSaved) }
         appearanceSection = AppearanceSectionView(settings: settings)
         super.init(frame: CGRect(x: 0, y: 0, width: Design.Layout.windowWidth, height: Design.Layout.windowHeight))
         wantsLayer = true
@@ -120,21 +120,27 @@ final class HomeWindowView: NSView {
             .action: dashboard,
             .saving: savingSection,
             .trigger: triggerSection,
-            .features: featuresSection,
             .appearance: appearanceSection
         ]
-        for (_, view) in sections {
-            view.wantsLayer = true
-            view.frame = contentContainer.bounds
-            view.autoresizingMask = [.width, .height]
-            view.isHidden = true
-            contentContainer.addSubview(view)
-        }
+        sections.values.forEach(attachSection)
         select(.action, animated: false)
     }
 
-    /// 切换分区。弹簧交叉溶解（尊重减弱动态）。
+    private func attachSection(_ view: NSView) {
+        view.wantsLayer = true
+        view.frame = contentContainer.bounds
+        view.autoresizingMask = [.width, .height]
+        view.isHidden = true
+        contentContainer.addSubview(view)
+    }
+
+    /// 翻译设置可能触发钥匙串授权，仅在首次访问功能页时创建。
     func select(_ section: HomeSection, animated: Bool) {
+        if section == .features, sections[section] == nil {
+            let features = makeFeaturesSection()
+            attachSection(features)
+            sections[section] = features
+        }
         sidebar.setActive(section, animated: animated)
         let old = sections[current]
         guard let new = sections[section] else { return }
