@@ -87,13 +87,14 @@ private final class RadialMenuView: NSView {
 
     private var accent: NSColor { AppSettings.shared.accentColor }
     private let r0: CGFloat = 58
-    private let r1: CGFloat = 120
+    private let r1: CGFloat = 136
     private let bulge: CGFloat = 16
     private let radius: CGFloat = 172          // contentLayer 半宽
     private let center: CGPoint                // 圆盘中心（view 坐标）
     private let backingScale: CGFloat
 
     private let contentLayer = CALayer()
+    private var backdrop: NSView!
     private let wheelLayer = CALayer()         // 轮盘整体（进度阶段隐藏）
     private let progressTrack = CAShapeLayer()
     private let progressRing = CAShapeLayer()
@@ -122,7 +123,19 @@ private final class RadialMenuView: NSView {
                                     width: radius * 2, height: radius * 2)
         contentLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         contentLayer.position = center
-        layer?.addSublayer(contentLayer)
+        // 只采样轮盘覆盖的区域，进度阶段不遮挡指针下方的内容。
+        let disc = NSView(frame: CGRect(x: center.x - r1, y: center.y - r1,
+                                        width: 2 * r1, height: 2 * r1))
+        backdrop = ControlSurface.wrap(disc, radius: r1, material: .hudWindow)
+        backdrop.appearance = NSAppearance(named: .darkAqua)
+        backdrop.isHidden = true
+        addSubview(backdrop)
+        // AppKit 会重新排序子视图的 backing layer。用独立前景视图避免玻璃模糊文字。
+        let foreground = NSView(frame: contentLayer.frame)
+        foreground.wantsLayer = true
+        addSubview(foreground, positioned: .above, relativeTo: backdrop)
+        contentLayer.frame = foreground.bounds
+        foreground.layer?.addSublayer(contentLayer)
 
         // 轮盘整体分组，便于统一做绽放缩放
         wheelLayer.frame = contentLayer.bounds
@@ -137,7 +150,7 @@ private final class RadialMenuView: NSView {
             let centerDeg = 90 - CGFloat(i) * step          // 首项在正上方，顺时针排列
             let shape = CAShapeLayer()
             shape.path = sectorPath(centerDeg: centerDeg, half: step / 2, outer: r1)
-            shape.fillColor = NSColor.black.withAlphaComponent(0.45).cgColor  // 半透明甜甜圈：够深以稳定衬托文字
+            shape.fillColor = NSColor.black.withAlphaComponent(0.24).cgColor  // 半透明甜甜圈：够深以稳定衬托文字
             shape.strokeColor = NSColor.white.withAlphaComponent(0.12).cgColor
             shape.lineWidth = 1
             wheelLayer.addSublayer(shape)
@@ -150,7 +163,7 @@ private final class RadialMenuView: NSView {
             wheelLayer.addSublayer(divider)
 
             // 标签（图标 + 文字）
-            let rm = (r0 + r1) / 2
+            let rm = (r0 + r1) / 2 - 4
             let a = centerDeg * .pi / 180
             let lp = CGPoint(x: localCenter.x + rm * cos(a), y: localCenter.y + rm * sin(a))
             let label = CALayer()
@@ -201,7 +214,7 @@ private final class RadialMenuView: NSView {
         wheelLayer.addSublayer(hubTitle)
 
         hubSub = makeText("选择动作", size: 10.5, weight: .regular,
-                          color: NSColor.white.withAlphaComponent(0.45))
+                          color: NSColor.white.withAlphaComponent(0.78))
         hubSub.frame = CGRect(x: localCenter.x - 44, y: localCenter.y - 28, width: 88, height: 14)
         wheelLayer.addSublayer(hubSub)
     }
@@ -247,6 +260,16 @@ private final class RadialMenuView: NSView {
     func bloom() {
         guard !bloomed else { return }
         bloomed = true
+        backdrop.isHidden = false
+        if Design.Motion.reduceMotion {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            progressRing.opacity = 0
+            progressTrack.opacity = 0
+            wheelLayer.opacity = 1
+            CATransaction.commit()
+            return
+        }
 
         // 进度环淡出
         CATransaction.begin()
@@ -263,6 +286,7 @@ private final class RadialMenuView: NSView {
         fade.fillMode = .forwards
         wheelLayer.opacity = 1
         wheelLayer.add(fade, forKey: "fade")
+        backdrop.layer?.add(fade, forKey: "fade")
 
         let scale = CASpringAnimation(keyPath: "transform.scale")
         scale.damping = 13
@@ -272,6 +296,7 @@ private final class RadialMenuView: NSView {
         scale.toValue = 1
         scale.duration = scale.settlingDuration
         wheelLayer.add(scale, forKey: "appear")
+        backdrop.layer?.add(scale, forKey: "appear")
     }
 
     // MARK: Interaction
@@ -307,6 +332,7 @@ private final class RadialMenuView: NSView {
         selectedIndex = newIndex
 
         CATransaction.begin()
+        CATransaction.setDisableActions(Design.Motion.reduceMotion)
         CATransaction.setAnimationDuration(0.16)
         if previous >= 0 { setSector(previous, selected: false) }
         if newIndex >= 0 { setSector(newIndex, selected: true) }
@@ -314,7 +340,7 @@ private final class RadialMenuView: NSView {
 
         if newIndex >= 0 {
             hubTitle.string = sectors[newIndex].action.title
-            hubSub.string = sectors[newIndex].action.detail
+            hubSub.string = "松开中键执行"
         } else {
             hubTitle.string = "移动鼠标"
             hubSub.string = "选择动作"
@@ -323,9 +349,9 @@ private final class RadialMenuView: NSView {
 
     private func setSector(_ i: Int, selected: Bool) {
         let s = sectors[i]
-        // 选中用主题色作扇区填充，图标/文字始终白色 —— 无论主题色深浅都保证对比。
-        s.shape.fillColor = (selected ? accent.withAlphaComponent(0.85)
-                                      : NSColor.black.withAlphaComponent(0.45)).cgColor
+        // 将自选主题色压暗，保持白色标签的对比度。
+        s.shape.fillColor = (selected ? (accent.blended(withFraction: 0.35, of: .black) ?? accent).withAlphaComponent(0.94)
+                                      : NSColor.black.withAlphaComponent(0.24)).cgColor
         s.shape.strokeColor = (selected ? accent.withAlphaComponent(0.95)
                                         : NSColor.white.withAlphaComponent(0.12)).cgColor
         s.icon.contents = selected ? s.selectedIcon : s.normalIcon
@@ -335,6 +361,11 @@ private final class RadialMenuView: NSView {
         let step: CGFloat = 360 / CGFloat(sectors.count)
         let targetOuter = selected ? r1 + bulge : r1
         let targetPath = sectorPath(centerDeg: s.centerDeg, half: step / 2, outer: targetOuter)
+        if Design.Motion.reduceMotion {
+            s.shape.path = targetPath
+            s.label.position = s.labelBase
+            return
+        }
         let spring = CASpringAnimation(keyPath: "path")
         spring.damping = 11
         spring.stiffness = 320

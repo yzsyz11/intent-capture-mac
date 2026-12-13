@@ -68,11 +68,10 @@ private struct AppleTranslationHostView: View {
     let lines: [String]
     let target: Locale.Language
     let completion: (Result<[String], Error>) -> Void
-    @State private var configuration: TranslationSession.Configuration?
 
     var body: some View {
         Color.clear
-            .translationTask(configuration) { session in
+            .translationTask(source: nil, target: target) { session in
                 do {
                     let requests = lines.enumerated().map { pair in
                         TranslationSession.Request(sourceText: pair.element,
@@ -90,9 +89,6 @@ private struct AppleTranslationHostView: View {
                 } catch {
                     completion(.failure(error))
                 }
-            }
-            .onAppear {
-                configuration = TranslationSession.Configuration(source: nil, target: target)
             }
     }
 }

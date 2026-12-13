@@ -23,8 +23,7 @@ final class OnboardingWindow: NSWindow {
         titleVisibility = .hidden
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
-        appearance = NSAppearance(named: .aqua)
-        backgroundColor = .white
+        backgroundColor = Design.Color.windowBackground
         contentView = content
         content.onFinish = { [weak self] in self?.close() }
     }
@@ -71,7 +70,6 @@ final class OnboardingContentView: NSView {
         ]
         super.init(frame: CGRect(x: 0, y: 0, width: 400, height: 520))
         wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
         build()
         refresh()
     }
@@ -110,13 +108,7 @@ final class OnboardingContentView: NSView {
         }
 
         // 权限卡
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.backgroundColor = NSColor.white.cgColor
-        card.layer?.cornerRadius = 12
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = Design.Color.cardBorder.cgColor
-        card.translatesAutoresizingMaskIntoConstraints = false
+        let card = SurfaceCard()
         let separator = NSView()
         separator.wantsLayer = true
         separator.layer?.backgroundColor = Design.Color.separator.cgColor
@@ -136,7 +128,7 @@ final class OnboardingContentView: NSView {
 
         // 完成按钮
         finishButton.title = "完成"
-        finishButton.bezelStyle = .rounded
+        finishButton.applyActionStyle()
         finishButton.controlSize = .large
         finishButton.font = .systemFont(ofSize: 14, weight: .medium)
         finishButton.target = self
@@ -287,7 +279,7 @@ final class PermissionRowView: NSView {
     private let iconView = NSImageView()
     private let trailingContainer = NSView()
     private let checkView = NSImageView()
-    private let actionButton = AccentFilledButton(title: "去授权")
+    private let actionButton = NSButton(title: "去授权", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
     private let pendingLabel = NSTextField(labelWithString: "等待授权")
     private lazy var pendingStack = NSStackView(views: [pendingLabel, spinner])
@@ -327,6 +319,7 @@ final class PermissionRowView: NSView {
         checkView.contentTintColor = .systemGreen
         checkView.wantsLayer = true
         checkView.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.applyActionStyle()
         actionButton.target = self
         actionButton.action = #selector(actionTapped)
         actionButton.translatesAutoresizingMaskIntoConstraints = false
@@ -445,31 +438,6 @@ final class PermissionRowView: NSView {
 }
 
 // MARK: - 小组件
-
-/// 实心强调色按钮（设计稿里的「去授权 / 一键修复」）。
-final class AccentFilledButton: NSButton {
-    init(title: String) {
-        super.init(frame: .zero)
-        self.title = title
-        isBordered = false
-        wantsLayer = true
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let accent = Design.Color.accent
-        let path = NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9)
-        accent.withAlphaComponent(isHighlighted ? 0.82 : 1).setFill()
-        path.fill()
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let text = NSString(string: title)
-        let size = text.size(withAttributes: attrs)
-        text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attrs)
-    }
-}
 
 /// 文字链按钮（「稍后再说」）。
 final class LinkButton: NSButton {

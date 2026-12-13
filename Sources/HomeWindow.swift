@@ -8,7 +8,7 @@ enum HomeSection: CaseIterable {
 
     var title: String {
         switch self {
-        case .action: return "默认动作"
+        case .action: return "快捷操作"
         case .saving: return "保存位置"
         case .trigger: return "触发"
         case .features: return "功能"
@@ -29,7 +29,7 @@ enum HomeSection: CaseIterable {
 
 // MARK: - 窗口
 
-/// 主页 + 设置合并成的单窗口：左侧浅色侧边栏导航，右侧内容区随选中分区弹簧切换。
+/// 主页 + 设置合并成的单窗口：左侧玻璃侧边栏导航，右侧内容区随选中分区弹簧切换。
 final class HomeWindow: NSWindow {
     private let homeView: HomeWindowView
 
@@ -52,7 +52,7 @@ final class HomeWindow: NSWindow {
         titleVisibility = .hidden
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
-        appearance = NSAppearance(named: .aqua) // 白底重构：锁浅色，系统深色下也保持白
+        backgroundColor = Design.Color.windowBackground
         contentView = homeView
     }
 
@@ -101,12 +101,10 @@ final class HomeWindowView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func build() {
-        layer?.backgroundColor = Design.Color.windowBackground.cgColor
-
-        sidebar.frame = CGRect(x: 0, y: 0, width: Design.Layout.sidebarWidth, height: bounds.height)
+        sidebar.frame = CGRect(x: 8, y: 32, width: Design.Layout.sidebarWidth - 8, height: bounds.height - 40)
         sidebar.autoresizingMask = [.height]
         sidebar.onSelect = { [weak self] section in self?.select(section, animated: true) }
-        addSubview(sidebar)
+        addSubview(ControlSurface.wrap(sidebar, radius: 18, material: .sidebar))
 
         contentContainer.frame = CGRect(x: Design.Layout.sidebarWidth, y: 0,
                                         width: bounds.width - Design.Layout.sidebarWidth, height: bounds.height)
@@ -196,29 +194,23 @@ final class SidebarView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func draw(_ dirtyRect: NSRect) {
-        Design.Color.sidebarFill.setFill()
-        bounds.fill()
-        let line = NSBezierPath()
-        line.move(to: CGPoint(x: bounds.width - 0.5, y: 0))
-        line.line(to: CGPoint(x: bounds.width - 0.5, y: bounds.height))
-        line.lineWidth = 1
-        Design.Color.separator.setStroke()
-        line.stroke()
-    }
-
     private func build() {
         // 交通灯占顶部 ~30pt，导航项从下方开始。
         pill.cornerRadius = Design.Radius.nav
         pill.backgroundColor = Design.Color.accentTint(0.15).cgColor
         layer?.addSublayer(pill)
 
-        var y: CGFloat = 44
+        let brand = NSTextField(labelWithString: "Intent Capture")
+        brand.font = .systemFont(ofSize: 15, weight: .semibold)
+        brand.frame = CGRect(x: 18, y: 18, width: 148, height: 22)
+        addSubview(brand)
+
+        var y: CGFloat = 56
         for section in HomeSection.allCases {
             let button = NavItemButton(section: section)
             button.target = self
             button.action = #selector(tap(_:))
-            button.frame = CGRect(x: 12, y: y, width: Design.Layout.sidebarWidth - 24, height: Design.Layout.navItemHeight)
+            button.frame = CGRect(x: 12, y: y, width: bounds.width - 24, height: Design.Layout.navItemHeight)
             addSubview(button)
             buttons[section] = button
             y += Design.Layout.navItemHeight + Design.Layout.navItemGap
@@ -258,6 +250,7 @@ final class NavItemButton: NSButton {
         title = ""
         isBordered = false
         wantsLayer = true
+        setAccessibilityLabel(section.title)
         toolTip = section.title
     }
 
@@ -276,7 +269,7 @@ final class NavItemButton: NSButton {
         // 选中态背景由侧栏的滑块 pill 提供，这里只画 hover 底 + 图标 + 文字。
         if isHovering && !isActive {
             let path = NSBezierPath(roundedRect: bounds, xRadius: Design.Radius.nav, yRadius: Design.Radius.nav)
-            NSColor.black.withAlphaComponent(0.05).setFill()
+            Design.Color.tileFill.setFill()
             path.fill()
         }
         if let symbol = NSImage(systemSymbolName: section.symbolName, accessibilityDescription: nil) {
@@ -285,7 +278,7 @@ final class NavItemButton: NSButton {
         }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.5, weight: isActive ? .semibold : .regular),
-            .foregroundColor: isActive ? accent : NSColor.labelColor
+            .foregroundColor: NSColor.labelColor
         ]
         NSString(string: section.title).draw(at: CGPoint(x: 34, y: bounds.midY - 8), withAttributes: attrs)
     }
@@ -327,6 +320,7 @@ final class DashboardSectionView: NSView {
     var onJump: ((HomeSection) -> Void)?
 
     private let settings: AppSettings
+    private let repeatButton = NSButton()
     private let currentIcon = NSImageView()
     private let currentName = NSTextField(labelWithString: "")
     private let currentDetail = NSTextField(labelWithString: "")
@@ -348,21 +342,19 @@ final class DashboardSectionView: NSView {
     private func build() {
         let inset = Design.Layout.contentInset
 
-        let title = NSTextField(labelWithString: "默认动作")
+        let title = NSTextField(labelWithString: "快捷操作")
         title.font = Design.Font.pageTitle
         title.textColor = Design.Color.textPrimary
         title.translatesAutoresizingMaskIntoConstraints = false
         addSubview(title)
 
         // 「当前」信息条
-        let curBar = NSView()
+        let curBar = SurfaceCard()
         curBar.wantsLayer = true
-        curBar.layer?.backgroundColor = Design.Color.statusBarFill.cgColor
-        curBar.layer?.cornerRadius = 10
         curBar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(curBar)
 
-        let curLabel = NSTextField(labelWithString: "当前")
+        let curLabel = NSTextField(labelWithString: "默认")
         curLabel.font = Design.Font.secondary
         curLabel.textColor = Design.Color.textTertiary
         currentIcon.contentTintColor = Design.Color.accent
@@ -376,9 +368,26 @@ final class DashboardSectionView: NSView {
         curStack.spacing = 8
         curStack.translatesAutoresizingMaskIntoConstraints = false
         curBar.addSubview(curStack)
+        repeatButton.title = "执行"
+        repeatButton.image = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)
+        repeatButton.imagePosition = .imageTrailing
+        repeatButton.applyActionStyle()
+        repeatButton.target = self
+        repeatButton.action = #selector(runDefault)
+        repeatButton.translatesAutoresizingMaskIntoConstraints = false
+        curBar.addSubview(repeatButton)
+        let hint = NSTextField(labelWithString: "点击下方动作立即执行，并设为默认。")
+        hint.font = Design.Font.rowLabel
+        hint.textColor = Design.Color.textSecondary
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hint)
         NSLayoutConstraint.activate([
             curStack.leadingAnchor.constraint(equalTo: curBar.leadingAnchor, constant: 12),
-            curStack.trailingAnchor.constraint(lessThanOrEqualTo: curBar.trailingAnchor, constant: -12),
+            curStack.trailingAnchor.constraint(lessThanOrEqualTo: repeatButton.leadingAnchor, constant: -6),
+            repeatButton.trailingAnchor.constraint(equalTo: curBar.trailingAnchor, constant: -12),
+            repeatButton.centerYAnchor.constraint(equalTo: curBar.centerYAnchor),
+            hint.topAnchor.constraint(equalTo: curBar.bottomAnchor, constant: 24),
+            hint.leadingAnchor.constraint(equalTo: curBar.leadingAnchor),
             curStack.centerYAnchor.constraint(equalTo: curBar.centerYAnchor),
             currentIcon.widthAnchor.constraint(equalToConstant: 16),
             currentIcon.heightAnchor.constraint(equalToConstant: 16)
@@ -388,7 +397,7 @@ final class DashboardSectionView: NSView {
         let grid = NSStackView()
         grid.orientation = .vertical
         grid.distribution = .fillEqually
-        grid.spacing = 8
+        grid.spacing = 12
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
         var rowStack: NSStackView?
@@ -397,7 +406,7 @@ final class DashboardSectionView: NSView {
                 let r = NSStackView()
                 r.orientation = .horizontal
                 r.distribution = .fillEqually
-                r.spacing = 8
+                r.spacing = 12
                 grid.addArrangedSubview(r)
                 r.leadingAnchor.constraint(equalTo: grid.leadingAnchor).isActive = true
                 r.trailingAnchor.constraint(equalTo: grid.trailingAnchor).isActive = true
@@ -421,12 +430,12 @@ final class DashboardSectionView: NSView {
             curBar.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 14),
             curBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             curBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            curBar.heightAnchor.constraint(equalToConstant: 44),
+            curBar.heightAnchor.constraint(equalToConstant: 52),
 
-            grid.topAnchor.constraint(equalTo: curBar.bottomAnchor, constant: 14),
+            grid.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 14),
             grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            grid.heightAnchor.constraint(equalToConstant: 66 * 2 + 8), // 两排贴紧（行距 8）
+            grid.heightAnchor.constraint(equalToConstant: 100 * 2 + 12),
 
             statusBar.topAnchor.constraint(greaterThanOrEqualTo: grid.bottomAnchor, constant: 14),
             statusBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
@@ -441,105 +450,75 @@ final class DashboardSectionView: NSView {
         let action = settings.recentAction
         currentIcon.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        currentIcon.contentTintColor = Design.Color.accent
+        repeatButton.bezelColor = Design.Color.actionTint
+        repeatButton.setAccessibilityLabel("执行默认动作，" + action.title)
         currentName.stringValue = action.title
         currentDetail.stringValue = "· " + action.detail
         tiles.forEach { $0.setSelected($0.captureAction == action) }
         statusBar.reload()
     }
 
+    @objc private func runDefault() { onSelect?(settings.recentAction) }
     @objc private func tap(_ sender: ActionTile) { onSelect?(sender.captureAction) }
 }
 
-/// 仪表盘动作宫格单元：图标块在上、名称居中，选中=青环+青图标+右上对勾。
-final class ActionTile: NSControl {
+/// 使用系统按钮的键盘、按下反馈与拖出取消行为。
+final class ActionTile: NSButton {
     let captureAction: CaptureAction
-    private let iconView = NSImageView()
-    private let label = NSTextField(labelWithString: "")
-    private let check = NSImageView()
-    private var selectedState = false
-    private var hovering = false
+    private let symbol = NSImageView()
+    private let caption = NSTextField(labelWithString: "")
+    private let checkmark = NSImageView()
 
     init(action: CaptureAction) {
-        self.captureAction = action
+        captureAction = action
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = Design.Radius.action
-        layer?.borderWidth = 1
-        translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 66).isActive = true
-
-        iconView.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 18, weight: .regular))
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        label.stringValue = action.title
-        label.font = Design.Font.rowLabel
-        label.alignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-
-        let v = NSStackView(views: [iconView, label])
-        v.orientation = .vertical
-        v.alignment = .centerX
-        v.spacing = 6
-        v.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(v)
-
-        check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
-        check.contentTintColor = Design.Color.accent
-        check.isHidden = true
-        check.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(check)
-
+        title = ""
+        toolTip = action.detail
+        controlSize = .large
+        symbol.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 22, weight: .medium))
+        caption.stringValue = action.title
+        caption.font = .systemFont(ofSize: 13, weight: .medium)
+        let stack = NSStackView(views: [symbol, caption])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        checkmark.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
+        checkmark.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(checkmark)
         NSLayoutConstraint.activate([
-            v.centerXAnchor.constraint(equalTo: centerXAnchor),
-            v.centerYAnchor.constraint(equalTo: centerYAnchor),
-            check.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            check.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
-            check.widthAnchor.constraint(equalToConstant: 14),
-            check.heightAnchor.constraint(equalToConstant: 14)
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            symbol.heightAnchor.constraint(equalToConstant: 28),
+            checkmark.topAnchor.constraint(equalTo: topAnchor, constant: 17),
+            checkmark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -21)
         ])
-        updateStyle()
+        bezelStyle = .regularSquare
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { bezelStyle = .glass }
+        #endif
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 100).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func setSelected(_ on: Bool) { selectedState = on; updateStyle() }
-    // 子视图（图标/文字）不吞点击：整块 tile 作为原子点击区。
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) != nil ? self : nil }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true; updateStyle() }
-    override func mouseExited(with event: NSEvent) { hovering = false; updateStyle() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func mouseDown(with event: NSEvent) {
-        animator().alphaValue = 0.9
-        sendAction(action, to: target)
-    }
-    override func mouseUp(with event: NSEvent) { animator().alphaValue = 1 }
-
-    private func updateStyle() {
-        let accent = Design.Color.accent
-        if selectedState {
-            layer?.backgroundColor = accent.withAlphaComponent(0.08).cgColor
-            layer?.borderColor = accent.cgColor
-            iconView.contentTintColor = accent
-            label.textColor = accent
-            label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-            check.isHidden = false
-        } else {
-            layer?.backgroundColor = (hovering ? NSColor.black.withAlphaComponent(0.03) : Design.Color.cardFill).cgColor
-            layer?.borderColor = Design.Color.cardBorder.cgColor
-            iconView.contentTintColor = Design.Color.textSecondary
-            label.textColor = Design.Color.textPrimary
-            label.font = Design.Font.rowLabel
-            check.isHidden = true
-        }
+    func setSelected(_ selected: Bool) {
+        bezelColor = selected ? Design.Color.actionTint : nil
+        let ink: NSColor = selected ? .white : .labelColor
+        checkmark.isHidden = !selected
+        checkmark.contentTintColor = ink
+        symbol.contentTintColor = ink
+        caption.textColor = ink
+        setAccessibilityLabel(captureAction.title + (selected ? "，默认动作" : ""))
+        setAccessibilityHelp(captureAction.detail + "，执行并设为默认")
     }
 }
 
@@ -555,12 +534,16 @@ final class DashboardStatusBar: NSView {
         self.settings = settings
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Design.Color.statusBarFill.cgColor
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 14
         build()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Design.Color.statusBarFill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
+    }
 
     private func build() {
         let specs: [(String, String, HomeSection)] = [
@@ -664,7 +647,7 @@ final class StatusItem: NSControl {
         trackingAreas.forEach { removeTrackingArea($0) }
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { layer?.backgroundColor = NSColor.black.withAlphaComponent(0.04).cgColor }
+    override func mouseEntered(with event: NSEvent) { layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor }
     override func mouseExited(with event: NSEvent) { layer?.backgroundColor = NSColor.clear.cgColor }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func mouseDown(with event: NSEvent) { sendAction(action, to: target) }
@@ -747,9 +730,9 @@ final class TriggerSectionView: NSView {
     private let actionHotkey: HotkeyRecorderButton
     private let panelHotkey: HotkeyRecorderButton
     private let clipboardDockHotkey: HotkeyRecorderButton
-    private let mouseSwitch = GlassSwitch(frame: .zero)
+    private let mouseSwitch = NSSwitch(frame: .zero)
     private let permStatus = NSTextField(labelWithString: "")
-    private let permButton = AccentGhostButton(title: "去授权")
+    private let permButton = NSButton(title: "去授权", target: nil, action: nil)
     private let settings: AppSettings
     private let onSave: () -> Void
     private let onHeal: (PermissionKind) -> Void
@@ -781,10 +764,11 @@ final class TriggerSectionView: NSView {
         keyCard.addRow(SettingRow.make(title: "剪贴板拓展坞", control: clipboardDockHotkey))
         addGroup(col, header: "键盘快捷键", card: keyCard)
 
-        mouseSwitch.setOn(settings.middleClickEnabled, animated: false)
+        mouseSwitch.state = settings.middleClickEnabled ? .on : .off
         mouseSwitch.target = self
         mouseSwitch.action = #selector(toggleMouse)
         permStatus.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        permButton.applyActionStyle()
         permButton.target = self
         permButton.action = #selector(requestAccessibility)
         permButton.translatesAutoresizingMaskIntoConstraints = false
@@ -836,7 +820,7 @@ final class TriggerSectionView: NSView {
     }
 
     @objc private func toggleMouse() {
-        settings.middleClickEnabled = mouseSwitch.isOn
+        settings.middleClickEnabled = mouseSwitch.state == .on
         onSave()
         refreshPermissionStatus()
         Toast.show(settings.middleClickEnabled ? "已启用鼠标中键触发" : "已关闭鼠标中键触发", tone: .success)
@@ -844,7 +828,7 @@ final class TriggerSectionView: NSView {
 
     @objc private func requestAccessibility() {
         settings.middleClickEnabled = true
-        mouseSwitch.setOn(true, animated: true)
+        mouseSwitch.state = .on
         onSave()
         // 交给 AppDelegate 的三态自愈流程（清僵尸 + 重授 + 轮询 + 可靠重启），单一真相源。
         onHeal(.accessibility)
@@ -882,13 +866,13 @@ final class TriggerSectionView: NSView {
 // MARK: - 功能（剪贴板 + 区域翻译）
 
 final class FeaturesSectionView: NSView {
-    private let clipboardSwitch = GlassSwitch(frame: .zero)
-    private let pasteSwitch = GlassSwitch(frame: .zero)
+    private let clipboardSwitch = NSSwitch(frame: .zero)
+    private let pasteSwitch = NSSwitch(frame: .zero)
     private let enginePicker = EnginePicker(frame: .zero)
     private let targetLanguage = NSPopUpButton()
     private let apiKey = SecretKeyField(frame: .zero)
     private let clearKeyButton = NSButton()
-    private let debugSwitch = GlassSwitch(frame: .zero)
+    private let debugSwitch = NSSwitch(frame: .zero)
     private let translationCard = SettingsCard()
     private let keyCard = SettingsCard()
     private let keyWarning = SettingRow.label("未填 API Key，区域翻译暂不可用", font: Design.Font.secondary, color: .systemOrange)
@@ -910,13 +894,13 @@ final class FeaturesSectionView: NSView {
         col.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 14).isActive = true
 
         // 剪贴板
-        clipboardSwitch.setOn(settings.clipboardHistoryEnabled, animated: false)
+        clipboardSwitch.state = settings.clipboardHistoryEnabled ? .on : .off
         clipboardSwitch.target = self
         clipboardSwitch.action = #selector(toggleClipboard)
         let clipTile = IconTile(symbol: "clipboard", tint: .white, fill: NSColor(srgbRed: 0.29, green: 0.55, blue: 0.95, alpha: 1), size: 28)
         let clipCard = SettingsCard()
         clipCard.addRow(SettingRow.make(title: "剪贴板拓展坞", control: clipboardSwitch, leading: clipTile, subtitle: "快速查看并复用最近内容"))
-        pasteSwitch.setOn(settings.clipboardPasteIntoField, animated: false)
+        pasteSwitch.state = settings.clipboardPasteIntoField ? .on : .off
         pasteSwitch.target = self
         pasteSwitch.action = #selector(togglePasteIntoField)
         clipCard.addRow(SettingRow.make(title: "点击直接填入输入框", control: pasteSwitch, subtitle: "聚焦输入框时填入，否则仅复制"))
@@ -941,7 +925,7 @@ final class FeaturesSectionView: NSView {
         targetLanguage.target = self
         targetLanguage.action = #selector(save)
 
-        debugSwitch.setOn(settings.translationDebugLogEnabled, animated: false)
+        debugSwitch.state = settings.translationDebugLogEnabled ? .on : .off
         debugSwitch.target = self
         debugSwitch.action = #selector(save)
 
@@ -1044,13 +1028,13 @@ final class FeaturesSectionView: NSView {
     }
 
     @objc private func toggleClipboard() {
-        settings.clipboardHistoryEnabled = clipboardSwitch.isOn
+        settings.clipboardHistoryEnabled = clipboardSwitch.state == .on
         onSave()
         Toast.show(settings.clipboardHistoryEnabled ? "已启用剪贴板历史" : "已关闭剪贴板历史", tone: .success)
     }
 
     @objc private func togglePasteIntoField() {
-        settings.clipboardPasteIntoField = pasteSwitch.isOn
+        settings.clipboardPasteIntoField = pasteSwitch.state == .on
         onSave()
         Toast.show(settings.clipboardPasteIntoField ? "点击将填入输入框" : "点击仅复制", tone: .success)
     }
@@ -1067,7 +1051,7 @@ final class FeaturesSectionView: NSView {
             settings.deepSeekAPIKey = typedKey
         }
         settings.translationTargetLanguage = targetLanguage.titleOfSelectedItem ?? "中文（简体）"
-        settings.translationDebugLogEnabled = debugSwitch.isOn
+        settings.translationDebugLogEnabled = debugSwitch.state == .on
         enginePicker.reload()
         refreshKeyField()
         refreshKeyWarning()
@@ -1294,63 +1278,6 @@ private func pageTitleLabel(_ text: String) -> NSTextField {
     return label
 }
 
-/// App 风格滑动开关：关=灰底灰钮，开=主题色底白钮，圆角胶囊 + 滑动动画。
-final class GlassSwitch: NSControl {
-    private let track = CALayer()
-    private let knob = CALayer()
-    private var accent: NSColor { Design.Color.accent }
-    private let offColor = Design.Color.switchOff
-
-    private let trackW: CGFloat = 46
-    private let trackH: CGFloat = 26
-    private let inset: CGFloat = 4
-    private var knobSize: CGFloat { trackH - inset * 2 }
-
-    private(set) var isOn = false
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: CGRect(origin: frameRect.origin, size: NSSize(width: 46, height: 26)))
-        wantsLayer = true
-        track.frame = CGRect(x: 0, y: 0, width: trackW, height: trackH)
-        track.cornerRadius = trackH / 2
-        knob.frame = CGRect(x: inset, y: inset, width: knobSize, height: knobSize)
-        knob.cornerRadius = knobSize / 2
-        knob.backgroundColor = NSColor.white.cgColor
-        knob.shadowColor = NSColor.black.cgColor
-        knob.shadowOpacity = 0.25
-        knob.shadowRadius = 1.5
-        knob.shadowOffset = CGSize(width: 0, height: -0.5)
-        track.addSublayer(knob)
-        layer?.addSublayer(track)
-        updateAppearance(animated: false)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var intrinsicContentSize: NSSize { NSSize(width: trackW, height: trackH) }
-    override var acceptsFirstResponder: Bool { true }
-
-    func setOn(_ on: Bool, animated: Bool) { isOn = on; updateAppearance(animated: animated) }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func mouseDown(with event: NSEvent) {
-        setOn(!isOn, animated: true)
-        sendAction(action, to: target)
-    }
-
-    private func updateAppearance(animated: Bool) {
-        let knobX = isOn ? trackW - inset - knobSize : inset
-        CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
-        if animated { CATransaction.setAnimationDuration(Design.Motion.switchDuration) }
-        track.backgroundColor = (isOn ? accent : offColor).cgColor
-        knob.frame.origin.x = knobX
-        CATransaction.commit()
-    }
-}
-
-/// 带小眼睛显隐的 API Key 输入框：默认遮住，点眼睛切明文；玻璃容器 + 聚焦动画。
 final class SecretKeyField: NSView {
     var onCommit: (() -> Void)?
     var placeholderString: String? {
@@ -1420,7 +1347,7 @@ final class SecretKeyField: NSView {
 
     private func updateChrome(animated: Bool) {
         let border = (focused ? accent.withAlphaComponent(0.9) : Design.Color.cardBorder).cgColor
-        let bg = (focused ? NSColor.black.withAlphaComponent(0.02) : NSColor.black.withAlphaComponent(0.03)).cgColor
+        let bg = (focused ? NSColor.labelColor.withAlphaComponent(0.02) : NSColor.labelColor.withAlphaComponent(0.03)).cgColor
         if animated {
             let anim = CABasicAnimation(keyPath: "borderColor")
             anim.fromValue = layer?.borderColor
@@ -1513,7 +1440,7 @@ final class GlassTextField: NSTextField {
         font = .systemFont(ofSize: 12, weight: .medium)
         textColor = Design.Color.textPrimary
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.03).cgColor
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.03).cgColor
         layer?.cornerRadius = 8
         layer?.borderWidth = 1
         layer?.borderColor = Design.Color.cardBorder.cgColor
@@ -1528,36 +1455,6 @@ final class GlassTextField: NSTextField {
     override func textDidEndEditing(_ notification: Notification) {
         super.textDidEndEditing(notification)
         layer?.borderColor = Design.Color.cardBorder.cgColor
-    }
-}
-
-/// 强调色描边按钮：用于需要用户主动触发的动作（如授权）。
-final class AccentGhostButton: NSButton {
-    private var accent: NSColor { Design.Color.accent }
-
-    init(title: String) {
-        super.init(frame: .zero)
-        self.title = title
-        isBordered = false; wantsLayer = true
-        font = .systemFont(ofSize: 12, weight: .semibold)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        accent.withAlphaComponent(isHighlighted ? 0.16 : 0.08).setFill()
-        path.fill()
-        accent.withAlphaComponent(0.42).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: accent
-        ]
-        let text = NSString(string: title)
-        let size = text.size(withAttributes: attrs)
-        text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attrs)
     }
 }
 

@@ -1,6 +1,6 @@
 import AppKit
 
-/// 白底原生风格的可复用组件库。全部基于 Auto Layout，天生弹性——增删、重排行几乎零成本，
+/// 原生风格的可复用组件库。全部基于 Auto Layout，天生弹性——增删、重排行几乎零成本，
 /// 取代旧的 placeRow / GlassSectionCard 手打坐标写法。配合 Design 令牌使用。
 
 /// 分组小标题（macOS 系统设置那种贴在卡片外的灰色小字）。
@@ -46,9 +46,14 @@ final class IconTile: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// 设置分组卡：白底 + hairline 描边 + 轻阴影，内部竖直堆叠行，行间自动插入分隔线。
-final class SettingsCard: NSView {
-    private let stack = NSStackView()
+/// 设置分组卡：系统底色 + hairline 描边 + 轻阴影，内部竖直堆叠行，行间自动插入分隔线。
+class SurfaceCard: NSView {
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Design.Color.cardFill.cgColor
+        layer?.borderColor = Design.Color.cardBorder.cgColor
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -62,6 +67,16 @@ final class SettingsCard: NSView {
         layer?.shadowRadius = 8
         layer?.shadowOffset = CGSize(width: 0, height: -2)
 
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    convenience init() { self.init(frame: .zero); translatesAutoresizingMaskIntoConstraints = false }
+}
+
+final class SettingsCard: SurfaceCard {
+    private let stack = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
         stack.orientation = .vertical
         stack.spacing = 0
         stack.distribution = .fill
@@ -76,15 +91,12 @@ final class SettingsCard: NSView {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
-    convenience init() { self.init(frame: .zero); translatesAutoresizingMaskIntoConstraints = false }
-
     /// 追加一行。非首行时自动在上方插入通栏分隔线。
     /// 注意：约束必须在视图加入层级「之后」再激活，否则无共同祖先会抛 NSException。
     func addRow(_ row: NSView) {
         if !stack.arrangedSubviews.isEmpty {
-            let line = NSView()
-            line.wantsLayer = true
-            line.layer?.backgroundColor = Design.Color.separator.cgColor
+            let line = NSBox()
+            line.boxType = .separator
             line.translatesAutoresizingMaskIntoConstraints = false
             stack.addArrangedSubview(line)
             line.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
@@ -100,6 +112,7 @@ final class SettingsCard: NSView {
 enum SettingRow {
     static func make(title: String, control: NSView,
                      leading: NSView? = nil, subtitle: String? = nil) -> NSView {
+        if let toggle = control as? NSSwitch { toggle.setAccessibilityLabel(title) }
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
 
@@ -143,5 +156,42 @@ enum SettingRow {
         l.textColor = color
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
+    }
+}
+
+/// 只在浮动控件层使用玻璃，正文和设置表单保留系统底色。
+enum ControlSurface {
+    static func wrap(_ content: NSView, radius: CGFloat,
+                     material: NSVisualEffectView.Material) -> NSView {
+        let frame = content.frame
+        content.frame.origin = .zero
+        content.autoresizingMask = [.width, .height]
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: frame)
+            glass.cornerRadius = radius
+            glass.contentView = content
+            return glass
+        }
+        #endif
+        let blur = NSVisualEffectView(frame: frame)
+        blur.material = material
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        blur.wantsLayer = true
+        blur.layer?.cornerRadius = radius
+        blur.layer?.masksToBounds = true
+        blur.addSubview(content)
+        return blur
+    }
+}
+
+extension NSButton {
+    func applyActionStyle() {
+        bezelStyle = .rounded
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { bezelStyle = .glass }
+        #endif
+        bezelColor = Design.Color.actionTint
     }
 }

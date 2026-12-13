@@ -36,7 +36,8 @@ final class ClipboardDockWindow: NSPanel {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         isReleasedWhenClosed = false
-        contentView = dockView
+        dockView.frame.size = size
+        contentView = ControlSurface.wrap(dockView, radius: 24, material: .underWindowBackground)
     }
 
     override var canBecomeKey: Bool { true }
@@ -241,7 +242,6 @@ final class ClipboardDockWindow: NSPanel {
 
 final class ClipboardDockView: NSView, NSSearchFieldDelegate {
     private let store: ClipboardHistoryStore
-    private let effectView = NSVisualEffectView()
     private let scrollView = HorizontalWheelScrollView()
     private let stripView = ClipboardCardStripView()
     private let title = NSTextField(labelWithString: "剪贴板拓展坞")
@@ -456,7 +456,6 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
 
     override func layout() {
         super.layout()
-        effectView.frame = bounds
         title.frame = CGRect(x: 24, y: bounds.height - 38, width: 150, height: 22)
         closeButton.frame = CGRect(x: bounds.width - 44, y: bounds.height - 39, width: 24, height: 24)
         settingsButton.frame = CGRect(x: bounds.width - 76, y: bounds.height - 39, width: 24, height: 24)
@@ -478,25 +477,16 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 20, yRadius: 20)
-        NSColor.white.withAlphaComponent(0.045).setFill()
-        path.fill()
-        NSColor.white.withAlphaComponent(0.38).setStroke()
-        path.lineWidth = 1
-        path.stroke()
         drawContentBand()
     }
 
+    private func drawContentBand() {
+        let band = CGRect(x: 12, y: 10, width: bounds.width - 24, height: 128)
+        NSColor.labelColor.withAlphaComponent(0.055).setFill()
+        NSBezierPath(roundedRect: band, xRadius: 16, yRadius: 16).fill()
+    }
+
     private func build() {
-        effectView.material = .underWindowBackground
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.alphaValue = 0.58
-        effectView.layer?.cornerRadius = 20
-        effectView.layer?.masksToBounds = true
-        addSubview(effectView)
         indicatorView.metricsProvider = { [weak self] in
             self?.scrollMetrics() ?? (progress: 0, visibleRatio: 1, canScroll: false)
         }
@@ -523,7 +513,7 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
         addSubview(title)
 
         subtitle.font = .systemFont(ofSize: 12, weight: .regular)
-        subtitle.textColor = .secondaryLabelColor
+        subtitle.textColor = .labelColor
         addSubview(subtitle)
 
         closeButton.target = self
@@ -591,7 +581,7 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
 
         emptyLabel.alignment = .center
         emptyLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = .labelColor
         addSubview(emptyLabel)
     }
 
@@ -670,16 +660,6 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
         selectAllButton.isHidden = !isDeleting
         cancelDeleteButton.isHidden = !isDeleting
         confirmDeleteButton.isHidden = !isDeleting
-    }
-
-    private func drawContentBand() {
-        let band = CGRect(x: 16, y: 10, width: bounds.width - 32, height: 128)
-        let path = NSBezierPath(roundedRect: band, xRadius: 14, yRadius: 14)
-        NSColor.dockAccent.withAlphaComponent(0.07).setFill()
-        path.fill()
-        NSColor.dockAccent.withAlphaComponent(0.22).setStroke()
-        path.lineWidth = 1
-        path.stroke()
     }
 
     private func scrollMetrics() -> (progress: CGFloat, visibleRatio: CGFloat, canScroll: Bool) {
@@ -1203,8 +1183,8 @@ final class ClipboardCardView: NSView {
             fillColor = NSColor.dockAccent.withAlphaComponent(0.34)
             strokeColor = NSColor.dockAccent.withAlphaComponent(1.0)
         } else {
-            fillColor = NSColor.white.withAlphaComponent(0.28)
-            strokeColor = NSColor.white.withAlphaComponent(0.38)
+            fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.62)
+            strokeColor = NSColor.separatorColor
         }
         fillColor.setFill()
         path.fill()

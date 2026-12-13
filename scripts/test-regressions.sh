@@ -281,7 +281,7 @@ reject_pattern "windowBackgroundColor\\.withAlphaComponent\\(0\\.42\\)" "$CLIPBO
 reject_pattern "material = \\.hudWindow" "$CLIPBOARD_DOCK" \
   "clipboard dock must not use the grey hudWindow material"
 
-require_pattern "material = \\.underWindowBackground" "$CLIPBOARD_DOCK" \
+require_pattern "material: \\.underWindowBackground" "$CLIPBOARD_DOCK" \
   "clipboard dock should use a light translucent background-sampling material"
 
 require_pattern "ClipboardPreviewButton" "$CLIPBOARD_DOCK" \

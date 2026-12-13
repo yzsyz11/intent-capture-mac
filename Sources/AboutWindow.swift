@@ -18,8 +18,7 @@ final class AboutWindow: NSWindow {
         titleVisibility = .hidden
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
-        appearance = NSAppearance(named: .aqua)
-        backgroundColor = .white
+        backgroundColor = Design.Color.windowBackground
         contentView = AboutContentView()
     }
 
@@ -38,7 +37,6 @@ final class AboutContentView: NSView {
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 340, height: 360))
         wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
         build()
     }
 
