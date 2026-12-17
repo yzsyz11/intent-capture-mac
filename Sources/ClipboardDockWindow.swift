@@ -32,12 +32,22 @@ final class ClipboardDockWindow: NSPanel {
         )
         isOpaque = false
         backgroundColor = .clear
+        // macOS 26+ NSGlassEffectView 自带原生液态玻璃投影与曲率裁剪；
+        // 叠加窗口级 hasShadow 会产生多余外框/不规则黑边，故仅在旧版磨砂下开启窗口阴影。
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            hasShadow = false
+        } else {
+            hasShadow = true
+        }
+        #else
         hasShadow = true
+        #endif
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         isReleasedWhenClosed = false
         dockView.frame.size = size
-        contentView = ControlSurface.wrap(dockView, radius: 24, material: .underWindowBackground)
+        contentView = ControlSurface.wrap(dockView, radius: 26, material: .underWindowBackground)
     }
 
     override var canBecomeKey: Bool { true }
@@ -481,9 +491,12 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
     }
 
     private func drawContentBand() {
-        let band = CGRect(x: 12, y: 10, width: bounds.width - 24, height: 128)
-        NSColor.labelColor.withAlphaComponent(0.055).setFill()
-        NSBezierPath(roundedRect: band, xRadius: 16, yRadius: 16).fill()
+        let dark = Design.Color.isDark(effectiveAppearance)
+        let band = CGRect(x: 14, y: 12, width: bounds.width - 28, height: 124)
+        let bandPath = NSBezierPath(roundedRect: band, xRadius: 16, yRadius: 16)
+        (dark ? NSColor.white.withAlphaComponent(0.03)
+              : NSColor.black.withAlphaComponent(0.025)).setFill()
+        bandPath.fill()
     }
 
     private func build() {
@@ -508,12 +521,12 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
             }
         }
 
-        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.font = .systemFont(ofSize: 15.5, weight: .semibold)
         title.textColor = .labelColor
         addSubview(title)
 
-        subtitle.font = .systemFont(ofSize: 12, weight: .regular)
-        subtitle.textColor = .labelColor
+        subtitle.font = .systemFont(ofSize: 11.5, weight: .regular)
+        subtitle.textColor = .secondaryLabelColor
         addSubview(subtitle)
 
         closeButton.target = self
@@ -1166,31 +1179,32 @@ final class ClipboardCardView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+        let dark = Design.Color.isDark(effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
         let fillColor: NSColor
         let strokeColor: NSColor
         if isSelectedForDeletion {
-            fillColor = NSColor.systemRed.withAlphaComponent(0.30)
+            fillColor = NSColor.systemRed.withAlphaComponent(dark ? 0.30 : 0.18)
             strokeColor = NSColor.systemRed.withAlphaComponent(0.95)
         } else if isCopied {
-            fillColor = NSColor.systemGreen.withAlphaComponent(0.34)
+            fillColor = NSColor.systemGreen.withAlphaComponent(dark ? 0.32 : 0.20)
             strokeColor = NSColor.systemGreen.withAlphaComponent(0.95)
         } else if isHovering {
-            fillColor = NSColor.dockAccent.withAlphaComponent(0.24)
-            strokeColor = NSColor.dockAccent.withAlphaComponent(0.85)
+            fillColor = NSColor.dockAccent.withAlphaComponent(dark ? 0.24 : 0.14)
+            strokeColor = NSColor.dockAccent.withAlphaComponent(0.88)
         } else if isKeyboardFocused {
-            fillColor = NSColor.dockAccent.withAlphaComponent(0.34)
+            fillColor = NSColor.dockAccent.withAlphaComponent(dark ? 0.32 : 0.18)
             strokeColor = NSColor.dockAccent.withAlphaComponent(1.0)
         } else {
-            fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.62)
-            strokeColor = NSColor.separatorColor
+            fillColor = dark ? NSColor.white.withAlphaComponent(0.095)
+                             : NSColor.white.withAlphaComponent(0.84)
+            strokeColor = Design.Color.glassCardBorder(dark: dark)
         }
         fillColor.setFill()
         path.fill()
         strokeColor.setStroke()
-        // 键盘聚焦用更粗的环，与鼠标 hover（同为主题色）区分开。
-        path.lineWidth = isKeyboardFocused ? 2 : 1
+        path.lineWidth = isKeyboardFocused ? 1.8 : (isHovering ? 1.25 : 0.75)
         path.stroke()
 
         if isDeletionMode {
@@ -1252,34 +1266,36 @@ final class ClipboardCardView: NSView {
     }
 
     private func drawImageCard() {
-        let imageRect = CGRect(x: 12, y: 31, width: bounds.width - 24, height: 56)
+        let imageRect = CGRect(x: 10, y: 31, width: bounds.width - 20, height: 58)
         guard let image = store.image(for: item) else {
             drawTextCard(accent: .secondaryLabelColor)
             return
         }
-        let clip = NSBezierPath(roundedRect: imageRect, xRadius: 7, yRadius: 7)
+        let clip = NSBezierPath(roundedRect: imageRect, xRadius: 9, yRadius: 9)
         NSGraphicsContext.saveGraphicsState()
         clip.addClip()
-        // Fill (crop-to-cover) instead of fit: fitting left visible letterbox padding
-        // around the thumbnail, which read as broken/undersized inside the card.
         let fillRect = image.aspectFillRect(in: imageRect, pixelSize: item.pixelSizeValue)
         image.draw(in: fillRect, from: .zero, operation: .sourceOver, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-        NSColor.black.withAlphaComponent(0.16).setStroke()
+        NSColor.black.withAlphaComponent(0.14).setStroke()
+        clip.lineWidth = 0.75
         clip.stroke()
     }
 
     private func drawColorCard() {
-        let swatch = CGRect(x: 12, y: 34, width: bounds.width - 24, height: 38)
-        let color = NSColor.fromClipboardString(item.preview) ?? NSColor(calibratedRed: 0.18, green: 0.65, blue: 0.78, alpha: 1)
-        let path = NSBezierPath(roundedRect: swatch, xRadius: 8, yRadius: 8)
+        let swatch = CGRect(x: 10, y: 33, width: bounds.width - 20, height: 38)
+        let color = NSColor.fromClipboardString(item.preview) ?? NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.89, alpha: 1)
+        let path = NSBezierPath(roundedRect: swatch, xRadius: 9, yRadius: 9)
         color.setFill()
         path.fill()
+        NSColor.black.withAlphaComponent(0.12).setStroke()
+        path.lineWidth = 0.75
+        path.stroke()
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold),
             .foregroundColor: NSColor.labelColor
         ]
-        NSString(string: item.preview).draw(in: CGRect(x: 12, y: 78, width: bounds.width - 24, height: 18), withAttributes: attrs)
+        NSString(string: item.preview).draw(in: CGRect(x: 12, y: 76, width: bounds.width - 24, height: 18), withAttributes: attrs)
     }
 
     @objc private func previewItem() {
@@ -1460,12 +1476,18 @@ final class DockSymbolButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
-        let fillAlpha: CGFloat = isHighlighted ? 0.30 : (isHovered ? 0.22 : 0.10)
-        NSColor.white.withAlphaComponent(fillAlpha).setFill()
+        let dark = Design.Color.isDark(effectiveAppearance)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        let baseFill: NSColor = dark
+            ? NSColor.white.withAlphaComponent(isHighlighted ? 0.26 : (isHovered ? 0.18 : 0.09))
+            : NSColor.black.withAlphaComponent(isHighlighted ? 0.14 : (isHovered ? 0.09 : 0.045))
+        baseFill.setFill()
         path.fill()
-        NSColor.white.withAlphaComponent(isHovered ? 0.30 : 0.22).setStroke()
-        path.lineWidth = 1
+        let strokeColor: NSColor = dark
+            ? NSColor.white.withAlphaComponent(isHovered ? 0.30 : 0.15)
+            : NSColor.black.withAlphaComponent(isHovered ? 0.14 : 0.08)
+        strokeColor.setStroke()
+        path.lineWidth = 0.75
         path.stroke()
         super.draw(dirtyRect)
     }
@@ -1477,21 +1499,28 @@ final class ClipboardPreviewButton: NSButton {
         title = "预览"
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 11
         controlSize = .small
         font = .systemFont(ofSize: 11, weight: .semibold)
         toolTip = "查看完整内容"
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.white.withAlphaComponent(isHighlighted ? 0.28 : 0.16).setFill()
+        let dark = Design.Color.isDark(effectiveAppearance)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        let fill: NSColor = dark
+            ? NSColor.white.withAlphaComponent(isHighlighted ? 0.24 : 0.12)
+            : NSColor.black.withAlphaComponent(isHighlighted ? 0.13 : 0.06)
+        fill.setFill()
         path.fill()
-        NSColor.white.withAlphaComponent(0.28).setStroke()
-        path.lineWidth = 1
+        let stroke: NSColor = dark
+            ? NSColor.white.withAlphaComponent(0.18)
+            : NSColor.black.withAlphaComponent(0.09)
+        stroke.setStroke()
+        path.lineWidth = 0.75
         path.stroke()
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
             .foregroundColor: NSColor.labelColor
         ]
         let text = NSString(string: title)

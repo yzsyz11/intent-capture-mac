@@ -1,8 +1,8 @@
 import AppKit
 
-/// 中键长按呼出的环形动作选择器。
-/// 生命周期：按下越过延时 → 展示长按进度环（present-progress）→ 达到阈值绽放成轮盘（bloom）。
-/// 轮盘为磨砂玻璃圆盘，扇区无缝拼接、默认透明，仅选中扇区染青色并用弹簧动画向外鼓出（果冻质感）。
+/// 中键长按呼出的液态玻璃环形动作选择器。
+/// 生命周期：按下越过延时 → 展示长按进度环（present-progress）→ 达到阈值绽放成光学玻璃轮盘（bloom）。
+/// 轮盘采用通透光学玻璃底盘 + 1px 棱镜外缘高光 + 中心凸透镜与指向光弧；选中扇区呈现主题色液态充盈与果冻弹簧外扩。
 final class RadialMenuWindow: NSPanel {
     private let menuView: RadialMenuView
 
@@ -34,7 +34,6 @@ final class RadialMenuWindow: NSPanel {
         contentView = menuView
     }
 
-    /// 展示长按进度环，duration 为进度环转满一圈的时长。
     func presentProgress(duration: TimeInterval) {
         alphaValue = 0
         orderFrontRegardless()
@@ -45,18 +44,15 @@ final class RadialMenuWindow: NSPanel {
         }
     }
 
-    /// 进度环绽放成轮盘。
     func bloomIntoWheel() {
         menuView.bloom()
     }
 
-    /// global 为全局 AppKit 坐标，实时更新选中扇区。
     func updateCursor(_ global: CGPoint) {
         let point = CGPoint(x: global.x - frame.minX, y: global.y - frame.minY)
         menuView.update(cursor: point)
     }
 
-    /// 返回当前选中的动作；停在中心死区时返回 nil。
     func selectedAction() -> CaptureAction? {
         menuView.selectedAction()
     }
@@ -83,22 +79,26 @@ private final class RadialMenuView: NSView {
         let labelBase: CGPoint
         let normalIcon: CGImage?
         let selectedIcon: CGImage?
+        let hubAccentIcon: CGImage?
     }
 
     private var accent: NSColor { AppSettings.shared.accentColor }
-    private let r0: CGFloat = 58
-    private let r1: CGFloat = 136
+    private let r0: CGFloat = 62
+    private let r1: CGFloat = 144
     private let bulge: CGFloat = 16
-    private let radius: CGFloat = 172          // contentLayer 半宽
-    private let center: CGPoint                // 圆盘中心（view 坐标）
+    private let radius: CGFloat = 182
+    private let center: CGPoint
     private let backingScale: CGFloat
 
     private let contentLayer = CALayer()
     private var backdrop: NSView!
-    private let wheelLayer = CALayer()         // 轮盘整体（进度阶段隐藏）
+    private let wheelLayer = CALayer()
     private let progressTrack = CAShapeLayer()
     private let progressRing = CAShapeLayer()
     private var sectors: [Sector] = []
+    private let hubIcon = CALayer()
+    private var defaultHubIcon: CGImage?
+    private let hubIndicatorArc = CAShapeLayer()
     private var hubTitle = CATextLayer()
     private var hubSub = CATextLayer()
     private var selectedIndex = -1
@@ -123,70 +123,90 @@ private final class RadialMenuView: NSView {
                                     width: radius * 2, height: radius * 2)
         contentLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         contentLayer.position = center
-        // 只采样轮盘覆盖的区域，进度阶段不遮挡指针下方的内容。
+
         let disc = NSView(frame: CGRect(x: center.x - r1, y: center.y - r1,
                                         width: 2 * r1, height: 2 * r1))
         backdrop = ControlSurface.wrap(disc, radius: r1, material: .hudWindow)
         backdrop.appearance = NSAppearance(named: .darkAqua)
+        backdrop.wantsLayer = true
+        backdrop.layer?.shadowColor = NSColor.black.cgColor
+        backdrop.layer?.shadowOpacity = 0.45
+        backdrop.layer?.shadowRadius = 26
+        backdrop.layer?.shadowOffset = CGSize(width: 0, height: -8)
         backdrop.isHidden = true
         addSubview(backdrop)
-        // AppKit 会重新排序子视图的 backing layer。用独立前景视图避免玻璃模糊文字。
+
         let foreground = NSView(frame: contentLayer.frame)
         foreground.wantsLayer = true
         addSubview(foreground, positioned: .above, relativeTo: backdrop)
         contentLayer.frame = foreground.bounds
         foreground.layer?.addSublayer(contentLayer)
 
-        // 轮盘整体分组，便于统一做绽放缩放
         wheelLayer.frame = contentLayer.bounds
         wheelLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         wheelLayer.position = localCenter
         wheelLayer.opacity = 0
         contentLayer.addSublayer(wheelLayer)
 
+        // 光学玻璃外环高光描边（Specular Prism Outer Rim）
+        let outerRim = CAShapeLayer()
+        outerRim.path = CGPath(ellipseIn: CGRect(x: localCenter.x - r1, y: localCenter.y - r1,
+                                                 width: r1 * 2, height: r1 * 2), transform: nil)
+        outerRim.fillColor = NSColor.clear.cgColor
+        outerRim.strokeColor = NSColor.white.withAlphaComponent(0.30).cgColor
+        outerRim.lineWidth = 1.25
+        wheelLayer.addSublayer(outerRim)
+
         let count = actions.count
         let step: CGFloat = 360 / CGFloat(max(count, 1))
         for (i, action) in actions.enumerated() {
-            let centerDeg = 90 - CGFloat(i) * step          // 首项在正上方，顺时针排列
+            let centerDeg = 90 - CGFloat(i) * step
             let shape = CAShapeLayer()
             shape.path = sectorPath(centerDeg: centerDeg, half: step / 2, outer: r1)
-            shape.fillColor = NSColor.black.withAlphaComponent(0.24).cgColor  // 半透明甜甜圈：够深以稳定衬托文字
-            shape.strokeColor = NSColor.white.withAlphaComponent(0.12).cgColor
-            shape.lineWidth = 1
+            shape.fillColor = NSColor.black.withAlphaComponent(0.18).cgColor
+            shape.strokeColor = NSColor.white.withAlphaComponent(0.10).cgColor
+            shape.lineWidth = 0.85
             wheelLayer.addSublayer(shape)
 
-            // 扇区之间的发丝分隔线
+            // 扇区间微发光分隔线
             let divider = CAShapeLayer()
             divider.path = boundaryLine(deg: centerDeg - step / 2)
-            divider.strokeColor = NSColor.white.withAlphaComponent(0.12).cgColor
-            divider.lineWidth = 1
+            divider.strokeColor = NSColor.white.withAlphaComponent(0.15).cgColor
+            divider.lineWidth = 0.85
             wheelLayer.addSublayer(divider)
 
-            // 标签（图标 + 文字）
-            let rm = (r0 + r1) / 2 - 4
+            // 扇区图标 + 标题
+            let rm = (r0 + r1) / 2 - 2
             let a = centerDeg * .pi / 180
             let lp = CGPoint(x: localCenter.x + rm * cos(a), y: localCenter.y + rm * sin(a))
             let label = CALayer()
-            label.bounds = CGRect(x: 0, y: 0, width: 92, height: 54)
+            label.bounds = CGRect(x: 0, y: 0, width: 96, height: 54)
             label.position = lp
 
-            let normalIcon = symbolImage(action.radialSymbolName, color: .white)
-            let selectedIcon = symbolImage(action.radialSymbolName, color: .white)
+            let normalIcon = symbolImage(action.radialSymbolName, color: NSColor.white.withAlphaComponent(0.90), pointSize: 18)
+            let selectedIcon = symbolImage(action.radialSymbolName, color: .white, pointSize: 20)
+            let hubAccentIcon = symbolImage(action.radialSymbolName, color: accent, pointSize: 18)
+
             let icon = CALayer()
             icon.contents = normalIcon
             icon.contentsGravity = .resizeAspect
-            icon.frame = CGRect(x: 34, y: 28, width: 24, height: 24)
+            icon.frame = CGRect(x: 36, y: 27, width: 24, height: 24)
             label.addSublayer(icon)
 
-            let title = makeText(action.title, size: 12, weight: .medium, color: .white)
-            title.frame = CGRect(x: 4, y: 4, width: 84, height: 18)
+            let title = makeText(action.title, size: 12, weight: .medium, color: NSColor.white.withAlphaComponent(0.92))
+            title.frame = CGRect(x: 4, y: 4, width: 88, height: 18)
+            title.shadowColor = NSColor.black.cgColor
+            title.shadowOpacity = 0.45
+            title.shadowRadius = 2
+            title.shadowOffset = CGSize(width: 0, height: -1)
             label.addSublayer(title)
 
             wheelLayer.addSublayer(label)
 
             sectors.append(Sector(action: action, centerDeg: centerDeg, shape: shape,
                                   label: label, icon: icon, title: title, labelBase: lp,
-                                  normalIcon: normalIcon, selectedIcon: selectedIcon))
+                                  normalIcon: normalIcon, selectedIcon: selectedIcon,
+                                  hubAccentIcon: hubAccentIcon))
         }
 
         buildHub()
@@ -194,52 +214,70 @@ private final class RadialMenuView: NSView {
     }
 
     private func buildHub() {
+        // 中心凸透镜玻璃枢纽
         let hub = CAShapeLayer()
         hub.path = CGPath(ellipseIn: CGRect(x: localCenter.x - r0, y: localCenter.y - r0,
                                             width: r0 * 2, height: r0 * 2), transform: nil)
-        hub.fillColor = NSColor.black.withAlphaComponent(0.18).cgColor
-        hub.strokeColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        hub.lineWidth = 1
+        hub.fillColor = NSColor(srgbRed: 0.07, green: 0.10, blue: 0.16, alpha: 0.70).cgColor
+        hub.strokeColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        hub.lineWidth = 1.15
+        hub.shadowColor = NSColor.black.cgColor
+        hub.shadowOpacity = 0.40
+        hub.shadowRadius = 10
+        hub.shadowOffset = .zero
         wheelLayer.addSublayer(hub)
 
-        let hubIcon = CALayer()
-        hubIcon.contents = symbolImage("cursorarrow", color: accent)
+        // 指向当前选中扇区的发光弧线
+        hubIndicatorArc.fillColor = NSColor.clear.cgColor
+        hubIndicatorArc.strokeColor = accent.cgColor
+        hubIndicatorArc.lineWidth = 3.2
+        hubIndicatorArc.lineCap = .round
+        hubIndicatorArc.shadowColor = accent.cgColor
+        hubIndicatorArc.shadowOpacity = 0.85
+        hubIndicatorArc.shadowRadius = 6
+        hubIndicatorArc.shadowOffset = .zero
+        hubIndicatorArc.opacity = 0
+        wheelLayer.addSublayer(hubIndicatorArc)
+
+        defaultHubIcon = symbolImage("cursorarrow", color: accent, pointSize: 18)
+        hubIcon.contents = defaultHubIcon
         hubIcon.contentsGravity = .resizeAspect
-        hubIcon.frame = CGRect(x: localCenter.x - 11, y: localCenter.y + 6, width: 22, height: 22)
+        hubIcon.frame = CGRect(x: localCenter.x - 12, y: localCenter.y + 8, width: 24, height: 24)
         wheelLayer.addSublayer(hubIcon)
 
-        hubTitle = makeText("移动鼠标", size: 13, weight: .semibold,
-                            color: NSColor.white.withAlphaComponent(0.92))
-        hubTitle.frame = CGRect(x: localCenter.x - 44, y: localCenter.y - 12, width: 88, height: 18)
+        hubTitle = makeText("移动鼠标", size: 13.5, weight: .semibold, color: .white)
+        hubTitle.frame = CGRect(x: localCenter.x - 48, y: localCenter.y - 13, width: 96, height: 19)
         wheelLayer.addSublayer(hubTitle)
 
-        hubSub = makeText("选择动作", size: 10.5, weight: .regular,
-                          color: NSColor.white.withAlphaComponent(0.78))
-        hubSub.frame = CGRect(x: localCenter.x - 44, y: localCenter.y - 28, width: 88, height: 14)
+        hubSub = makeText("选择动作", size: 10.5, weight: .medium,
+                          color: NSColor.white.withAlphaComponent(0.72))
+        hubSub.frame = CGRect(x: localCenter.x - 48, y: localCenter.y - 30, width: 96, height: 15)
         wheelLayer.addSublayer(hubSub)
     }
 
     private func buildProgressRing() {
-        let pr: CGFloat = 15
+        let pr: CGFloat = 16
         let ringRect = CGRect(x: localCenter.x - pr, y: localCenter.y - pr, width: pr * 2, height: pr * 2)
 
-        // 空心细环底轨（无填充，透出桌面）
         progressTrack.path = CGPath(ellipseIn: ringRect, transform: nil)
-        progressTrack.fillColor = NSColor.clear.cgColor
-        progressTrack.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
-        progressTrack.lineWidth = 2.5
+        progressTrack.fillColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        progressTrack.strokeColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        progressTrack.lineWidth = 2.75
         contentLayer.addSublayer(progressTrack)
 
-        // 从正上方顺时针填充
         let arc = CGMutablePath()
         arc.addArc(center: localCenter, radius: pr, startAngle: .pi / 2,
                    endAngle: .pi / 2 - 2 * .pi, clockwise: true)
         progressRing.path = arc
         progressRing.fillColor = NSColor.clear.cgColor
         progressRing.strokeColor = accent.cgColor
-        progressRing.lineWidth = 2.5
+        progressRing.lineWidth = 2.75
         progressRing.lineCap = .round
         progressRing.strokeEnd = 0
+        progressRing.shadowColor = accent.cgColor
+        progressRing.shadowOpacity = 0.7
+        progressRing.shadowRadius = 4
+        progressRing.shadowOffset = .zero
         contentLayer.addSublayer(progressRing)
     }
 
@@ -271,14 +309,12 @@ private final class RadialMenuView: NSView {
             return
         }
 
-        // 进度环淡出
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.14)
         progressRing.opacity = 0
         progressTrack.opacity = 0
         CATransaction.commit()
 
-        // 轮盘绽放：透明度 + 弹簧缩放
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
@@ -289,10 +325,10 @@ private final class RadialMenuView: NSView {
         backdrop.layer?.add(fade, forKey: "fade")
 
         let scale = CASpringAnimation(keyPath: "transform.scale")
-        scale.damping = 13
-        scale.stiffness = 260
+        scale.damping = 14
+        scale.stiffness = 280
         scale.mass = 1
-        scale.fromValue = 0.82
+        scale.fromValue = 0.84
         scale.toValue = 1
         scale.duration = scale.settlingDuration
         wheelLayer.add(scale, forKey: "appear")
@@ -339,25 +375,39 @@ private final class RadialMenuView: NSView {
         CATransaction.commit()
 
         if newIndex >= 0 {
-            hubTitle.string = sectors[newIndex].action.title
+            let s = sectors[newIndex]
+            hubIcon.contents = s.hubAccentIcon ?? defaultHubIcon
+            hubTitle.string = s.action.title
             hubSub.string = "松开中键执行"
+            let arc = CGMutablePath()
+            let a0 = (s.centerDeg - 22) * .pi / 180
+            let a1 = (s.centerDeg + 22) * .pi / 180
+            arc.addArc(center: localCenter, radius: r0 - 3, startAngle: a0, endAngle: a1, clockwise: false)
+            hubIndicatorArc.path = arc
+            hubIndicatorArc.opacity = 1
         } else {
+            hubIcon.contents = defaultHubIcon
             hubTitle.string = "移动鼠标"
             hubSub.string = "选择动作"
+            hubIndicatorArc.opacity = 0
         }
     }
 
     private func setSector(_ i: Int, selected: Bool) {
         let s = sectors[i]
-        // 将自选主题色压暗，保持白色标签的对比度。
-        s.shape.fillColor = (selected ? (accent.blended(withFraction: 0.35, of: .black) ?? accent).withAlphaComponent(0.94)
-                                      : NSColor.black.withAlphaComponent(0.24)).cgColor
-        s.shape.strokeColor = (selected ? accent.withAlphaComponent(0.95)
-                                        : NSColor.white.withAlphaComponent(0.12)).cgColor
-        s.icon.contents = selected ? s.selectedIcon : s.normalIcon
-        s.title.foregroundColor = NSColor.white.cgColor
+        let activeFill = (accent.blended(withFraction: 0.22, of: .black) ?? accent).withAlphaComponent(0.86)
+        s.shape.fillColor = (selected ? activeFill : NSColor.black.withAlphaComponent(0.18)).cgColor
+        s.shape.strokeColor = (selected ? NSColor.white.withAlphaComponent(0.72)
+                                        : NSColor.white.withAlphaComponent(0.10)).cgColor
+        s.shape.lineWidth = selected ? 1.5 : 0.85
+        s.shape.shadowColor = selected ? accent.cgColor : nil
+        s.shape.shadowOpacity = selected ? 0.55 : 0
+        s.shape.shadowRadius = selected ? 14 : 0
+        s.shape.shadowOffset = .zero
 
-        // 果冻形变：外缘半径用弹簧动画过冲回弹
+        s.icon.contents = selected ? s.selectedIcon : s.normalIcon
+        s.title.foregroundColor = (selected ? NSColor.white : NSColor.white.withAlphaComponent(0.90)).cgColor
+
         let step: CGFloat = 360 / CGFloat(sectors.count)
         let targetOuter = selected ? r1 + bulge : r1
         let targetPath = sectorPath(centerDeg: s.centerDeg, half: step / 2, outer: targetOuter)
@@ -367,7 +417,7 @@ private final class RadialMenuView: NSView {
             return
         }
         let spring = CASpringAnimation(keyPath: "path")
-        spring.damping = 11
+        spring.damping = 11.5
         spring.stiffness = 320
         spring.mass = 1
         spring.initialVelocity = 6
@@ -377,9 +427,8 @@ private final class RadialMenuView: NSView {
         s.shape.path = targetPath
         s.shape.add(spring, forKey: "jelly")
 
-        // 标签跟随微微外移，强化弹性
         let a = s.centerDeg * .pi / 180
-        let push: CGFloat = selected ? 6 : 0
+        let push: CGFloat = selected ? 7 : 0
         let target = CGPoint(x: s.labelBase.x + push * cos(a), y: s.labelBase.y + push * sin(a))
         let move = CASpringAnimation(keyPath: "position")
         move.damping = 12
@@ -429,8 +478,8 @@ private final class RadialMenuView: NSView {
         return text
     }
 
-    private func symbolImage(_ name: String, color: NSColor) -> CGImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+    private func symbolImage(_ name: String, color: NSColor, pointSize: CGFloat = 18) -> CGImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
         guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }
         let size = base.size
@@ -449,7 +498,7 @@ private final class RadialMenuView: NSView {
 private extension CaptureAction {
     var radialSymbolName: String {
         switch self {
-        case .screenshotCopy: return "camera"
+        case .screenshotCopy: return "camera.viewfinder"
         case .screenshotSave: return "square.and.arrow.down"
         case .screenshotSaveAndCopy: return "square.and.arrow.down.on.square"
         case .ocrCopy: return "text.viewfinder"

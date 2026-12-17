@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DMG="$ROOT/release/IntentCapture-mac-arm64.dmg"
+DMG="$ROOT/release/iCap-mac-arm64.dmg"
 
 command -v xcrun >/dev/null 2>&1 || {
   echo "xcrun not found. Install Xcode first." >&2

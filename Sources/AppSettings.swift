@@ -1,10 +1,35 @@
 import AppKit
 import Foundation
 
+enum AppThemeMode: String, CaseIterable {
+    case system
+    case light
+    case dark
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色（白）"
+        case .dark: return "深色（黑）"
+        }
+    }
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 final class AppSettings {
     static let shared = AppSettings()
 
     private let defaults = UserDefaults.standard
+    /// 进程内 API Key 缓存：避免同一次会话里界面刷新反复触发钥匙串 ACL 弹窗。
+    private var cachedDeepSeekAPIKey: String?
+    private var didAttemptKeychainRead = false
     /// 默认截图目录：当前用户下载文件夹里的「截图」子目录（通用，不写死用户名）。
     private let defaultSaveDirectory = FileManager.default
         .homeDirectoryForCurrentUser
@@ -118,7 +143,7 @@ final class AppSettings {
     }
 
     /// 全局主题强调色（十六进制），应用于侧边栏高亮、按钮描边与中键轮盘。
-    static let defaultAccentHex = "#2EA6C7"
+    static let defaultAccentHex = "#14B8E4"
 
     var accentHex: String {
         get { defaults.string(forKey: "accentColor") ?? Self.defaultAccentHex }
@@ -128,6 +153,19 @@ final class AppSettings {
     var accentColor: NSColor {
         get { NSColor(hexString: accentHex) ?? NSColor(hexString: Self.defaultAccentHex)! }
         set { accentHex = newValue.hexString }
+    }
+
+    /// 全局主题配色（跟随系统 / 浅色白 / 深色黑）。
+    var themeMode: AppThemeMode {
+        get { AppThemeMode(rawValue: defaults.string(forKey: "appThemeMode") ?? "") ?? .system }
+        set {
+            defaults.set(newValue.rawValue, forKey: "appThemeMode")
+            applyThemeAppearance()
+        }
+    }
+
+    func applyThemeAppearance() {
+        NSApp?.appearance = themeMode.appearance
     }
 
     // MARK: - 区域翻译
@@ -157,37 +195,43 @@ final class AppSettings {
     /// 那条逻辑会让 Key 永远存不住，与这里冲突。
     var deepSeekAPIKey: String {
         get {
+            if didAttemptKeychainRead {
+                return cachedDeepSeekAPIKey ?? ""
+            }
+            didAttemptKeychainRead = true
             if let stored = KeychainStore.read(account: Self.deepSeekAPIKeyAccount) {
                 let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { return trimmed }
+                if !trimmed.isEmpty {
+                    cachedDeepSeekAPIKey = trimmed
+                    return trimmed
+                }
             }
             let legacy = (defaults.string(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !legacy.isEmpty else { return "" }
+            guard !legacy.isEmpty else {
+                cachedDeepSeekAPIKey = ""
+                return ""
+            }
             KeychainStore.write(legacy, account: Self.deepSeekAPIKeyAccount)
-            // 先确认真的写进 Keychain 再删明文：钥匙串被拒授权时写不进去，
-            // 这时删掉旧值等于直接丢 Key，宁可暂时保留旧存储。
             if KeychainStore.read(account: Self.deepSeekAPIKeyAccount) == legacy {
                 defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
-                // 只记状态，不记 Key 本身。
                 NSLog("IntentCapture 设置: API Key 已从 UserDefaults 迁移到 Keychain")
             } else {
                 NSLog("IntentCapture 设置: API Key 迁移到 Keychain 未成功，暂时保留旧存储")
             }
+            cachedDeepSeekAPIKey = legacy
             return legacy
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
-                // 空值不是「清除」指令。设置页的 save() 会被目标语言、调试日志、回车提交共用，
-                // 而 Key 字段在钥匙串未解锁 / 授权被拒时本来就是空的；此前这里直接删除 Key，
-                // 用户随手切一次开关就会把 Key 弄丢（真机已踩过）。删除只走 clearDeepSeekAPIKey()。
                 NSLog("IntentCapture 设置: 收到空 API Key 写入，保留已存 Key")
                 return
             }
             KeychainStore.write(trimmed, account: Self.deepSeekAPIKeyAccount)
-            // 保存时顺手清掉历史明文，避免旧值回流。
             defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+            cachedDeepSeekAPIKey = trimmed
+            didAttemptKeychainRead = true
         }
     }
 
@@ -195,6 +239,8 @@ final class AppSettings {
     func clearDeepSeekAPIKey() {
         KeychainStore.delete(account: Self.deepSeekAPIKeyAccount)
         defaults.removeObject(forKey: Self.legacyDeepSeekAPIKeyDefaultsKey)
+        cachedDeepSeekAPIKey = ""
+        didAttemptKeychainRead = true
         NSLog("IntentCapture 设置: API Key 已按用户要求清除")
     }
 

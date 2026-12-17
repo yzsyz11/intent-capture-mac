@@ -2,10 +2,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/IntentCapture.app"
-INSTALLED_APP="/Applications/IntentCapture.app"
-BINARY="$APP/Contents/MacOS/IntentCapture"
-PROCESS="IntentCapture"
+APP="$ROOT/build/iCap.app"
+INSTALLED_APP="/Applications/iCap.app"
+BINARY="$APP/Contents/MacOS/iCap"
+PROCESS="iCap"
 MODE="${1:-run}"
 BUNDLE_ID="local.intentcapture.mac"
 
@@ -15,6 +15,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 pkill -x "$PROCESS" >/dev/null 2>&1 || true
+pkill -x IntentCapture >/dev/null 2>&1 || true
 
 bash "$ROOT/scripts/package-macos.sh"
 rm -rf "$INSTALLED_APP"

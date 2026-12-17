@@ -11,21 +11,14 @@ enum TranslationAsset {
     }
 }
 
-/// 覆盖式翻译结果窗口：盖在选区上，逐行用毛玻璃卡片覆盖原文并画出译文。
-/// 工具条永远放在选区外侧（优先下方，贴屏底则翻到上方），不遮挡译文。
-/// 交互（本轮）：Esc / 点击空白关闭；「复制译文」复制全部译文。
+/// 覆盖式原位翻译结果窗口：盖在选区上，以高遮盖自适应液态玻璃卡片清晰替换原文，
+/// 并在选区外侧独立悬浮一枚 Apple 风格液态玻璃控制胶囊（对照原文 · 引擎徽标 · 复制译文 · 关闭）。
 final class TranslationOverlayWindow: NSPanel {
-    private static let toolbarHeight: CGFloat = 40
-    private static let gap: CGFloat = 10
-    private static let minWidth: CGFloat = 240
-    /// 弱引用内容视图：流式更新只改行内容，窗口本身不重建。
+    private static let toolbarHeight: CGFloat = 42
+    private static let gap: CGFloat = 12
+    private static let minWidth: CGFloat = 310
     private weak var overlayView: TranslationOverlayView?
 
-    /// - Parameters:
-    ///   - regionRect: 选区在全局 AppKit 坐标（左下原点）中的位置与大小。
-    ///   - background: 选区截图，作为覆盖层底图。
-    ///   - lines: 每行译文 + 其归一化 box（Vision 坐标，左下原点）。
-    ///   - isTranslating: true 表示流式进行中，空行先画骨架「…」。
     init(regionRect: CGRect, background: NSImage?, lines: [OCRLine], isTranslating: Bool = false) {
         let screen = NSScreen.screens.first { $0.frame.intersects(regionRect) } ?? NSScreen.main
         let screenFrame = screen?.frame ?? regionRect
@@ -34,13 +27,11 @@ final class TranslationOverlayWindow: NSPanel {
         let gap = Self.gap
         let width = max(regionRect.width, Self.minWidth)
 
-        // 优先把工具条放选区下方；空间不够则放上方。
         let placeBelow = regionRect.minY - gap - toolbar >= screenFrame.minY
         let windowHeight = regionRect.height + gap + toolbar
         let windowOriginY = placeBelow ? regionRect.minY - gap - toolbar : regionRect.minY
         let windowFrame = CGRect(x: regionRect.minX, y: windowOriginY, width: width, height: windowHeight)
 
-        // 选区内容（底图 + 译文卡片）在窗口内的位置。
         let contentRect = CGRect(x: 0,
                                  y: placeBelow ? gap + toolbar : 0,
                                  width: regionRect.width,
@@ -81,7 +72,6 @@ final class TranslationOverlayWindow: NSPanel {
     }
 
     /// 流式刷新：把覆盖层里的行换成最新快照（骨架行 → 逐行译文），不重建窗口。
-    /// `finished = false` 时空行画骨架「…」，`finished = true` 时不再画骨架。
     func update(lines: [OCRLine], finished: Bool) {
         overlayView?.update(lines: lines, finished: finished)
     }
@@ -93,18 +83,19 @@ final class TranslationOverlayView: NSView {
     private let contentRect: CGRect
     private let toolbarRect: CGRect
     private let background: NSImage?
+    private let isLightBackground: Bool
     private var lines: [OCRLine]
-    /// 流式翻译进行中：还没拿到译文的行先画骨架，避免一片空白。
     private var isTranslating: Bool
     private let accent = AppSettings.shared.accentColor
     private var showingOriginal = false
-    private weak var compareButton: OverlayPillButton?
+    private weak var compareButton: OverlayToolbarPillButton?
 
     init(frame: CGRect, contentRect: CGRect, toolbarRect: CGRect, background: NSImage?,
          lines: [OCRLine], isTranslating: Bool) {
         self.contentRect = contentRect
         self.toolbarRect = toolbarRect
         self.background = background
+        self.isLightBackground = Self.estimateIsLight(image: background)
         self.lines = lines
         self.isTranslating = isTranslating
         super.init(frame: frame)
@@ -122,43 +113,105 @@ final class TranslationOverlayView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    // MARK: - Toolbar
+    /// 粗采样选区底图平均亮度，决定译文覆层采用浅色或深色高遮盖玻璃底，彻底消除中英重叠。
+    private static func estimateIsLight(image: NSImage?) -> Bool {
+        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
+        let w = 8, h = 8
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.interpolationQuality = .low
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var totalLuma: Double = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[i]) / 255.0
+            let g = Double(pixels[i + 1]) / 255.0
+            let b = Double(pixels[i + 2]) / 255.0
+            totalLuma += 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        return (totalLuma / Double(w * h)) > 0.60
+    }
+
+    // MARK: - Floating Liquid Glass Control Capsule
 
     private func buildToolbar() {
-        let compare = OverlayPillButton(icon: TranslationAsset.image("duibi"), accent: accent)
+        let compare = OverlayToolbarPillButton(symbol: "rectangle.split.2x1", title: "对照原文",
+                                               accent: accent, style: .subtle)
         compare.target = self
         compare.action = #selector(toggleOriginal)
         compare.toolTip = "对照原文（再按切回译文）"
         compareButton = compare
 
-        let copy = OverlayPillButton(icon: TranslationAsset.image("fuzhi"), accent: accent)
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.heightAnchor.constraint(equalToConstant: 14)
+        ])
+
+        let engineName = AppSettings.shared.translationEngine == .apple ? "Apple 原生" : "DeepSeek"
+        let engineLabel = NSTextField(labelWithString: engineName)
+        engineLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        engineLabel.textColor = accent.blended(withFraction: 0.25, of: .white) ?? accent
+        engineLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let copy = OverlayToolbarPillButton(symbol: "doc.on.doc", title: "复制译文",
+                                            accent: accent, style: .primary)
         copy.target = self
         copy.action = #selector(copyTranslations)
-        copy.toolTip = "复制译文"
+        copy.toolTip = "复制全部译文"
 
-        let close = OverlayPillButton(icon: TranslationAsset.image("guanbi"), accent: accent)
+        let close = OverlayToolbarPillButton(symbol: "xmark", title: nil,
+                                             accent: accent, style: .iconOnly)
         close.target = self
         close.action = #selector(closeTapped)
-        close.toolTip = "关闭"
+        close.toolTip = "关闭（Esc）"
 
-        let bar = NSStackView(views: [compare, copy, close])
-        bar.orientation = .horizontal
-        bar.spacing = 8
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(bar)
-        // 放到选区右下角。
+        let stack = NSStackView(views: [compare, divider, engineLabel, copy, close])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 5, left: 7, bottom: 5, right: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let capsuleHost = NSView()
+        capsuleHost.wantsLayer = true
+        capsuleHost.addSubview(stack)
         NSLayoutConstraint.activate([
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            bar.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -(toolbarRect.minY + toolbarRect.height / 2))
+            stack.leadingAnchor.constraint(equalTo: capsuleHost.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: capsuleHost.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: capsuleHost.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: capsuleHost.bottomAnchor)
+        ])
+
+        let glass = ControlSurface.wrap(capsuleHost, radius: 19, material: .hudWindow)
+        glass.appearance = NSAppearance(named: .darkAqua)
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 19
+        glass.layer?.borderWidth = 0.85
+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        glass.layer?.shadowColor = NSColor.black.cgColor
+        glass.layer?.shadowOpacity = 0.42
+        glass.layer?.shadowRadius = 16
+        glass.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+
+        NSLayoutConstraint.activate([
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            glass.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -(toolbarRect.minY + toolbarRect.height / 2)),
+            glass.heightAnchor.constraint(equalToConstant: 38)
         ])
     }
 
     // MARK: - Actions
 
-    /// 对照：隐藏译文卡片露出原文截图，再按切回。
     @objc private func toggleOriginal() {
         showingOriginal.toggle()
-        compareButton?.setActive(showingOriginal)
+        compareButton?.setActive(showingOriginal, activeTitle: "返回译文", normalTitle: "对照原文")
         needsDisplay = true
     }
 
@@ -174,37 +227,45 @@ final class TranslationOverlayView: NSView {
     @objc private func closeTapped() { onClose?() }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onClose?() } // Esc
+        if event.keyCode == 53 { onClose?() }
         else { super.keyDown(with: event) }
     }
 
     override func mouseDown(with event: NSEvent) {
-        // 点击空白关闭（工具栏按钮各自拦截自己的点击）。
         onClose?()
     }
 
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        // 底图：选区原始截图，让译文看起来盖在原文上。
+        let framePath = NSBezierPath(roundedRect: contentRect, xRadius: 12, yRadius: 12)
+        NSGraphicsContext.saveGraphicsState()
+        framePath.addClip()
         background?.draw(in: contentRect)
+        NSGraphicsContext.restoreGraphicsState()
 
-        // 对照模式下只显示原文（不画译文卡片）。
-        guard !showingOriginal else { return }
-
-        let W = contentRect.width
-        let H = contentRect.height
-        for line in lines {
-            let rect = CGRect(x: contentRect.minX + line.box.minX * W,
-                              y: contentRect.minY + line.box.minY * H,
-                              width: line.box.width * W,
-                              height: line.box.height * H).insetBy(dx: -3, dy: -2)
-            if !line.text.isEmpty {
-                drawCard(in: rect, text: line.text)
-            } else if isTranslating {
-                drawSkeletonCard(in: rect)
+        if !showingOriginal {
+            let W = contentRect.width
+            let H = contentRect.height
+            for line in lines {
+                let rect = CGRect(x: contentRect.minX + line.box.minX * W,
+                                  y: contentRect.minY + line.box.minY * H,
+                                  width: line.box.width * W,
+                                  height: line.box.height * H).insetBy(dx: -5, dy: -3)
+                if !line.text.isEmpty {
+                    drawCard(in: rect, text: line.text)
+                } else if isTranslating {
+                    drawSkeletonCard(in: rect)
+                }
             }
         }
+
+        // 选区外框：细腻的液态主题色描边
+        let strokeRect = contentRect.insetBy(dx: 0.75, dy: 0.75)
+        let border = NSBezierPath(roundedRect: strokeRect, xRadius: 12, yRadius: 12)
+        accent.withAlphaComponent(0.75).setStroke()
+        border.lineWidth = 1.5
+        border.stroke()
     }
 
     /// 流式刷新入口：主线程调用。
@@ -214,42 +275,71 @@ final class TranslationOverlayView: NSView {
         needsDisplay = true
     }
 
-    /// 骨架行：译文还没到，先用同一张深色卡片占住原文位置（配色与描边沿用译文卡片，只淡一档）。
+    /// 骨架行：译文流式生成中占位卡片，配微光渐变感底色与脉冲进度条。
     private func drawSkeletonCard(in rect: CGRect) {
-        guard rect.width > 2, rect.height > 2 else { return }
-        let radius = min(6, rect.height * 0.3)
+        guard rect.width > 4, rect.height > 4 else { return }
+        let radius = min(8, rect.height * 0.32)
         let card = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        NSColor.black.withAlphaComponent(0.60).setFill()
+        let fill: NSColor = isLightBackground
+            ? NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 0.92)
+            : NSColor(srgbRed: 0.08, green: 0.11, blue: 0.17, alpha: 0.90)
+        fill.setFill()
         card.fill()
-        accent.withAlphaComponent(0.22).setStroke()
-        card.lineWidth = 1
+
+        let stroke: NSColor = isLightBackground
+            ? accent.withAlphaComponent(0.28)
+            : NSColor.white.withAlphaComponent(0.14)
+        stroke.setStroke()
+        card.lineWidth = 0.85
         card.stroke()
 
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: max(9, min(rect.height * 0.5, 20))),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.45)
-        ]
-        NSString(string: "…").draw(at: CGPoint(x: rect.minX + 4, y: rect.midY - 6), withAttributes: attrs)
+        // 内部柔和流式微光条
+        let barHeight = max(5, min(rect.height * 0.38, 12))
+        let barRect = CGRect(x: rect.minX + 8,
+                             y: rect.midY - barHeight / 2,
+                             width: max(12, rect.width * 0.62 - 16),
+                             height: barHeight)
+        let barPath = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
+        if let grad = NSGradient(colors: [
+            accent.withAlphaComponent(0.16),
+            accent.withAlphaComponent(0.42),
+            accent.withAlphaComponent(0.16)
+        ]) {
+            grad.draw(in: barPath, angle: 0)
+        } else {
+            accent.withAlphaComponent(0.28).setFill()
+            barPath.fill()
+        }
     }
 
-    /// 单行：毛玻璃感深色圆角卡片盖住原文 + 自适应字号译文。
+    /// 单行译文：93%+ 高遮盖自适应圆角玻璃卡片彻底盖住原文 + 清晰自适应字号排版。
     private func drawCard(in rect: CGRect, text: String) {
-        guard rect.width > 2, rect.height > 2 else { return }
-        let radius = min(6, rect.height * 0.3)
+        guard rect.width > 4, rect.height > 4 else { return }
+        let radius = min(8, rect.height * 0.30)
         let card = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        NSColor.black.withAlphaComponent(0.72).setFill()
+        let bg: NSColor = isLightBackground
+            ? NSColor(srgbRed: 0.97, green: 0.98, blue: 1.0, alpha: 0.95)
+            : NSColor(srgbRed: 0.08, green: 0.11, blue: 0.17, alpha: 0.94)
+        bg.setFill()
         card.fill()
-        accent.withAlphaComponent(0.35).setStroke()
-        card.lineWidth = 1
+
+        let border: NSColor = isLightBackground
+            ? NSColor.black.withAlphaComponent(0.08)
+            : NSColor.white.withAlphaComponent(0.13)
+        border.setStroke()
+        card.lineWidth = 0.75
         card.stroke()
 
-        let inset = rect.insetBy(dx: 4, dy: 1)
+        let inset = rect.insetBy(dx: 6, dy: 1.5)
         let font = Self.fittedFont(for: text, in: inset.size)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
+        let textColor: NSColor = isLightBackground
+            ? NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 1)
+            : NSColor.white.withAlphaComponent(0.96)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: NSColor.white,
+            .foregroundColor: textColor,
             .paragraphStyle: style
         ]
         let str = NSString(string: text)
@@ -261,82 +351,82 @@ final class TranslationOverlayView: NSView {
         str.draw(in: drawRect, withAttributes: attrs)
     }
 
-    /// 从「按 box 高度估的字号」起步，逐步缩小直到宽度放得下（有下限）。
     private static func fittedFont(for text: String, in size: CGSize) -> NSFont {
-        var pt = max(9, min(size.height * 0.82, 34))
+        var pt = max(10, min(size.height * 0.78, 32))
         let str = NSString(string: text)
-        while pt > 9 {
-            let font = NSFont.systemFont(ofSize: pt)
+        while pt > 10 {
+            let font = NSFont.systemFont(ofSize: pt, weight: .medium)
             let w = str.size(withAttributes: [.font: font]).width
             if w <= size.width { return font }
             pt -= 1
         }
-        return NSFont.systemFont(ofSize: 9)
+        return NSFont.systemFont(ofSize: 10, weight: .medium)
     }
 }
 
-/// 覆盖层工具条上的纯图标毛玻璃胶囊按钮：浅色磨砂底（深色图标才清晰），带 hover 与激活态。
-/// 图标用独立 `NSImageView` 叠在磨砂**之上**（NSButton 自绘图标会被子视图磨砂盖住，故不走 image）。
-final class OverlayPillButton: NSButton {
-    private let accent: NSColor
-    private let blur = NSVisualEffectView()
-    private let iconView = NSImageView()
-    private var active = false
+/// 翻译控制胶囊内的液态玻璃子按钮（次要胶囊 / 主题主行动胶囊 / 圆形关闭钮）。
+final class OverlayToolbarPillButton: NSButton {
+    enum Style { case subtle, primary, iconOnly }
 
-    init(icon: NSImage?, accent: NSColor) {
+    private let accent: NSColor
+    private let styleKind: Style
+    private let iconView = NSImageView()
+    private let labelView = NSTextField(labelWithString: "")
+    private var active = false
+    private var hovering = false
+
+    init(symbol: String, title: String?, accent: NSColor, style: Style) {
         self.accent = accent
+        self.styleKind = style
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         isBordered = false
-        title = ""
-        imagePosition = .noImage
+        self.title = ""
         wantsLayer = true
 
-        // 浅色磨砂底：强制 aqua 外观，保证在任意截图上深色图标都清晰。
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        blur.appearance = NSAppearance(named: .aqua)
-        blur.wantsLayer = true
-        blur.layer?.cornerRadius = 9
-        blur.layer?.masksToBounds = true
-        blur.layer?.borderWidth = 1
-        blur.layer?.borderColor = accent.withAlphaComponent(0.5).cgColor
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blur)
-
-        if let icon { icon.isTemplate = false }  // 保留原图颜色
-        iconView.image = icon
-        iconView.imageScaling = .scaleProportionallyDown
+        iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        iconView.contentTintColor = .white
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(iconView)   // 叠在磨砂之上
 
-        NSLayoutConstraint.activate([
-            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blur.topAnchor.constraint(equalTo: topAnchor),
-            blur.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: 34),
-            heightAnchor.constraint(equalToConstant: 28),
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 18),
-            iconView.heightAnchor.constraint(equalToConstant: 18)
-        ])
+        if let title {
+            labelView.stringValue = title
+            labelView.font = .systemFont(ofSize: 12, weight: .medium)
+            labelView.textColor = .white
+            labelView.translatesAutoresizingMaskIntoConstraints = false
+            let stack = NSStackView(views: [iconView, labelView])
+            stack.orientation = .horizontal
+            stack.alignment = .centerY
+            stack.spacing = 5
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+            NSLayoutConstraint.activate([
+                heightAnchor.constraint(equalToConstant: 28),
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                stack.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+        } else {
+            addSubview(iconView)
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: 26),
+                heightAnchor.constraint(equalToConstant: 26),
+                iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                iconView.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 子视图（磨砂/图标）不得吞掉点击，统一交给按钮自身。
     override func hitTest(_ point: NSPoint) -> NSView? {
-        return super.hitTest(point) != nil ? self : nil
+        super.hitTest(point) != nil ? self : nil
     }
 
-    /// 激活态（用于「对照」按钮按下时高亮）。
-    func setActive(_ on: Bool) {
+    func setActive(_ on: Bool, activeTitle: String, normalTitle: String) {
         active = on
-        blur.layer?.backgroundColor = on ? accent.withAlphaComponent(0.5).cgColor : NSColor.clear.cgColor
-        blur.layer?.borderColor = (on ? accent : accent.withAlphaComponent(0.5)).cgColor
+        labelView.stringValue = on ? activeTitle : normalTitle
+        needsDisplay = true
     }
 
     override func updateTrackingAreas() {
@@ -346,16 +436,34 @@ final class OverlayPillButton: NSButton {
     }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
 
-    override func mouseEntered(with event: NSEvent) {
-        guard !active else { return }
-        blur.layer?.backgroundColor = accent.withAlphaComponent(0.30).cgColor
-        blur.layer?.borderColor = accent.withAlphaComponent(0.9).cgColor
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        guard !active else { return }
-        blur.layer?.backgroundColor = NSColor.clear.cgColor
-        blur.layer?.borderColor = accent.withAlphaComponent(0.5).cgColor
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.height / 2
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: r, yRadius: r)
+        switch styleKind {
+        case .primary:
+            let tint = Design.Color.actionTint
+            (hovering ? tint.blended(withFraction: 0.12, of: .white) ?? tint : tint).setFill()
+            path.fill()
+            NSColor.white.withAlphaComponent(0.32).setStroke()
+            path.lineWidth = 0.75
+            path.stroke()
+        case .subtle:
+            if active {
+                accent.withAlphaComponent(0.35).setFill()
+                path.fill()
+                accent.withAlphaComponent(0.85).setStroke()
+                path.lineWidth = 0.85
+                path.stroke()
+            } else if hovering {
+                NSColor.white.withAlphaComponent(0.14).setFill()
+                path.fill()
+            }
+        case .iconOnly:
+            NSColor.white.withAlphaComponent(hovering ? 0.22 : 0.11).setFill()
+            path.fill()
+        }
     }
 }

@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 启动即迁移旧版明文 API Key：不能等用户打开设置页或做一次翻译，
         // 否则明文会一直留在 UserDefaults 里（详见 AppSettings.migrateLegacyAPIKeyIfNeeded）。
         settings.migrateLegacyAPIKeyIfNeeded()
+        settings.applyThemeAppearance()
         setupMainMenu()
         setupStatusItem()
         registerHotkeys()
@@ -110,14 +111,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: "关于 Intent Capture", action: #selector(showAbout), keyEquivalent: ""))
+        appMenu.addItem(NSMenuItem(title: "关于 iCap", action: #selector(showAbout), keyEquivalent: ""))
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(NSMenuItem(title: "设置...", action: #selector(showSettings), keyEquivalent: ","))
         appMenu.addItem(NSMenuItem(title: "权限设置向导...", action: #selector(openOnboardingGuide), keyEquivalent: ""))
         appMenu.addItem(NSMenuItem(title: "检查屏幕录制权限", action: #selector(checkScreenCapturePermission), keyEquivalent: ""))
         appMenu.addItem(NSMenuItem(title: "开启中键权限...", action: #selector(requestAccessibilityPermission), keyEquivalent: ""))
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(NSMenuItem(title: "退出 Intent Capture", action: #selector(quit), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: "退出 iCap", action: #selector(quit), keyEquivalent: "q"))
         appMenu.items.forEach { $0.target = self }
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
@@ -147,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItem?.button?.title = ""
         statusItem?.button?.image = Self.statusBarImage()
-        statusItem?.button?.toolTip = "Intent Capture"
+        statusItem?.button?.toolTip = "iCap"
 
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "打开主页", action: #selector(showActionPanel), keyEquivalent: ""))
@@ -166,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "权限设置向导...", action: #selector(openOnboardingGuide), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "检查屏幕录制权限", action: #selector(checkScreenCapturePermission), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "开启中键权限...", action: #selector(requestAccessibilityPermission), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "关于 Intent Capture", action: #selector(showAbout), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "关于 iCap", action: #selector(showAbout), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q"))
         menu.items.forEach { $0.target = self }
         statusItem?.menu = menu
@@ -210,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ? "中键监听：启动失败"
                 : "中键监听：未授权"
             setupStatusItem()
-            Toast.show("中键监听不可用。请移除系统设置里的旧 IntentCapture 条目，重新添加 /Applications/IntentCapture.app，并重启 App。", tone: .danger)
+            Toast.show("中键监听不可用。请移除系统设置里的旧 iCap / IntentCapture 条目，重新添加 /Applications/iCap.app，并重启 App。", tone: .danger)
         }
     }
 
@@ -367,7 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if middleClickStatus == "中键监听：运行中" {
                 if !fromWizard { Toast.show("中键权限已开启", tone: .success) }
             } else {
-                promptRestart(message: "中键权限已授权", info: "重启 Intent Capture 后中键监听即生效。")
+                promptRestart(message: "中键权限已授权", info: "重启 iCap 后中键监听即生效。")
             }
         case .screenRecording:
             // 屏幕录制必须重启才生效。向导内先置恢复标记：无论走我们的"立即重启"还是

@@ -40,24 +40,22 @@ final class ClipboardDockFeedbackView: NSView {
         super.init(frame: frame)
         wantsLayer = true
 
-        // 毛玻璃胶囊底 + 色调描边，比原来纯色卡片更精致。
-        let blur = NSVisualEffectView(frame: bounds)
-        blur.autoresizingMask = [.width, .height]
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        blur.wantsLayer = true
-        blur.layer?.cornerRadius = frame.height / 2
-        blur.layer?.masksToBounds = true
-        blur.layer?.borderWidth = 1
-        blur.layer?.borderColor = tone.color.withAlphaComponent(0.55).cgColor
-        addSubview(blur)
+        // 液态玻璃胶囊底 + 语义高光描边（macOS 26 自动用 NSGlassEffectView）。
+        let glassContent = NSView(frame: bounds)
+        glassContent.wantsLayer = true
+        let glass = ControlSurface.wrap(glassContent, radius: frame.height / 2, material: .hudWindow)
+        glass.autoresizingMask = [.width, .height]
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = frame.height / 2
+        glass.layer?.borderWidth = 0.85
+        glass.layer?.borderColor = tone.color.withAlphaComponent(0.45).cgColor
+        addSubview(glass)
 
         let icon = NSImageView(frame: CGRect(x: 13, y: (frame.height - 19) / 2, width: 19, height: 19))
         icon.image = NSImage(systemSymbolName: tone.symbolName, accessibilityDescription: nil)
         icon.contentTintColor = tone.color
         icon.imageScaling = .scaleProportionallyUpOrDown
-        addSubview(icon)
+        glassContent.addSubview(icon)
 
         let label = NSTextField(labelWithString: message)
         label.font = Self.font
@@ -68,7 +66,7 @@ final class ClipboardDockFeedbackView: NSView {
         label.cell?.usesSingleLineMode = true
         label.lineBreakMode = .byTruncatingTail
         label.frame = CGRect(x: 40, y: (frame.height - 17) / 2, width: frame.width - 52, height: 17)
-        addSubview(label)
+        glassContent.addSubview(label)
     }
 
     required init?(coder: NSCoder) {

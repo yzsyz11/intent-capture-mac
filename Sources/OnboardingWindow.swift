@@ -1,29 +1,26 @@
 import AppKit
 
-/// 3 步权限引导向导：首次启动或装了新版且有权限未生效时弹出。
-///
-/// 布局对齐设计稿 v3：顶部 app 图标 → 标题 → 大号分段进度 → 两项权限行 → 重启提示 → 完成 / 稍后。
-/// 通过内置 `PermissionWatcher` 实时轮询：用户在系统设置里一授权，行状态自动翻绿、进度自动前进，
-/// 无需切回来点。按钮统一走 `onHeal`（= AppDelegate 的三态自愈流程，单一真相源）。
+/// 权限引导向导：首次启动或装了新版且有权限未生效时弹出。
+/// 采用 Apple Liquid Glass 欢迎窗规范：柔透玻璃背景 + 顶部微光 App 图标 + 双段进度条 + 语义权限卡片。
 final class OnboardingWindow: NSWindow {
     private let content: OnboardingContentView
-    /// 用户点「完成 / 稍后」主动关闭时触发（重启导致的终止不走这里，故不会清掉恢复标记）。
     var onDismiss: (() -> Void)?
 
     init(onGranted: @escaping (PermissionKind) -> Void) {
         content = OnboardingContentView(onGranted: onGranted)
         super.init(
-            contentRect: CGRect(x: 0, y: 0, width: 400, height: 520),
+            contentRect: CGRect(x: 0, y: 0, width: 420, height: 544),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        title = "Intent Capture"
+        title = "iCap"
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
-        backgroundColor = Design.Color.windowBackground
+        isOpaque = false
+        backgroundColor = .clear
         contentView = content
         content.onFinish = { [weak self] in self?.close() }
     }
@@ -48,17 +45,16 @@ final class OnboardingWindow: NSWindow {
 
 final class OnboardingContentView: NSView {
     var onFinish: (() -> Void)?
-    /// 某权限授权到手且已在向导里翻绿后回调（AppDelegate 据此启用中键 / 提示屏幕录制重启）。
     private let onGranted: (PermissionKind) -> Void
 
     private let progressLabel = NSTextField(labelWithString: "")
     private let segments: [NSView] = [NSView(), NSView()]
     private let rows: [PermissionRowView]
-    private let finishButton = NSButton()
+    private let finishButton = LiquidPillButton(title: "完成并开始使用", variant: .primary)
     private var watcher: PermissionWatcher?
 
-    private var revealed: Set<PermissionKind> = []   // 已翻绿显示的行
-    private var initialized = false                   // 首帧：打开时已授权的行直接显示绿，无动画/无侧效应
+    private var revealed: Set<PermissionKind> = []
+    private var initialized = false
 
     override var isFlipped: Bool { true }
 
@@ -66,9 +62,9 @@ final class OnboardingContentView: NSView {
         self.onGranted = onGranted
         rows = [
             PermissionRowView(kind: .accessibility, symbol: "computermouse", subtitle: "中键短按 · 长按环形菜单"),
-            PermissionRowView(kind: .screenRecording, symbol: "camera.viewfinder", subtitle: "截图 · 取色 · OCR")
+            PermissionRowView(kind: .screenRecording, symbol: "camera.viewfinder", subtitle: "截图 · 取色 · OCR · 区域翻译")
         ]
-        super.init(frame: CGRect(x: 0, y: 0, width: 400, height: 520))
+        super.init(frame: CGRect(x: 0, y: 0, width: 420, height: 544))
         wantsLayer = true
         build()
         refresh()
@@ -78,28 +74,52 @@ final class OnboardingContentView: NSView {
 
     private func build() {
         let inset: CGFloat = 30
+        addSubview(ControlSurface.makeWindowBackdrop(frame: bounds, material: .windowBackground))
 
-        // 顶部 app 图标
+        // 顶部带柔和环境光晕的 App 图标
+        let iconGlow = NSView()
+        iconGlow.wantsLayer = true
+        iconGlow.layer?.cornerRadius = 18
+        iconGlow.layer?.shadowColor = Design.Color.accent.cgColor
+        iconGlow.layer?.shadowOpacity = 0.35
+        iconGlow.layer?.shadowRadius = 18
+        iconGlow.layer?.shadowOffset = CGSize(width: 0, height: -6)
+        iconGlow.translatesAutoresizingMaskIntoConstraints = false
+
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.wantsLayer = true
-        icon.layer?.cornerRadius = 17
+        icon.layer?.cornerRadius = 18
         icon.layer?.masksToBounds = true
         icon.translatesAutoresizingMaskIntoConstraints = false
+        iconGlow.addSubview(icon)
 
         let title = NSTextField(labelWithString: "开启完整功能")
-        title.font = .systemFont(ofSize: 21, weight: .semibold)
+        title.font = .systemFont(ofSize: 22, weight: .semibold)
         title.textColor = Design.Color.textPrimary
         title.alignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
 
-        // 进度：已完成 N / 2 + 分段条
-        progressLabel.font = .systemFont(ofSize: 14)
+        let subtitle = NSTextField(labelWithString: "授予两项系统权限，随时中键唤起环形菜单")
+        subtitle.font = .systemFont(ofSize: 12.5, weight: .regular)
+        subtitle.textColor = Design.Color.textSecondary
+        subtitle.alignment = .center
+        subtitle.translatesAutoresizingMaskIntoConstraints = false
+
+        // 进度条标题与双段液态胶囊
+        let progressCaption = NSTextField(labelWithString: "配置进度")
+        progressCaption.font = .systemFont(ofSize: 12, weight: .medium)
+        progressCaption.textColor = Design.Color.textSecondary
+        progressCaption.translatesAutoresizingMaskIntoConstraints = false
+
+        progressLabel.font = .systemFont(ofSize: 12.5)
+        progressLabel.alignment = .right
         progressLabel.translatesAutoresizingMaskIntoConstraints = false
+
         let segStack = NSStackView(views: segments)
         segStack.orientation = .horizontal
         segStack.distribution = .fillEqually
-        segStack.spacing = 6
+        segStack.spacing = 8
         segStack.translatesAutoresizingMaskIntoConstraints = false
         for s in segments {
             s.wantsLayer = true
@@ -107,12 +127,9 @@ final class OnboardingContentView: NSView {
             s.heightAnchor.constraint(equalToConstant: 7).isActive = true
         }
 
-        // 权限卡
+        // 液态玻璃权限卡片
         let card = SurfaceCard()
-        let separator = NSView()
-        separator.wantsLayer = true
-        separator.layer?.backgroundColor = Design.Color.separator.cgColor
-        separator.translatesAutoresizingMaskIntoConstraints = false
+        let separator = GlassHairline()
         for r in rows {
             r.translatesAutoresizingMaskIntoConstraints = false
             r.onAction = { [weak self] kind in self?.initiate(kind) }
@@ -120,47 +137,51 @@ final class OnboardingContentView: NSView {
         }
         card.addSubview(separator)
 
-        // 重启提示
-        let hint = NSTextField(wrappingLabelWithString: "授权后自动前进；屏幕录制需重启一次，向导会自动为你重启。")
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = Design.Color.textTertiary
+        let hint = NSTextField(wrappingLabelWithString: "授权后将自动检测进度；屏幕录制完成后向导会自动重启生效。")
+        hint.font = .systemFont(ofSize: 11.5)
+        hint.textColor = Design.Color.textSecondary
+        hint.alignment = .center
         hint.translatesAutoresizingMaskIntoConstraints = false
 
-        // 完成按钮
-        finishButton.title = "完成"
-        finishButton.applyActionStyle()
-        finishButton.controlSize = .large
-        finishButton.font = .systemFont(ofSize: 14, weight: .medium)
+        finishButton.font = .systemFont(ofSize: 13.5, weight: .semibold)
         finishButton.target = self
         finishButton.action = #selector(finishTapped)
-        finishButton.translatesAutoresizingMaskIntoConstraints = false
 
         let later = LinkButton(title: "稍后再说")
         later.target = self
         later.action = #selector(finishTapped)
         later.translatesAutoresizingMaskIntoConstraints = false
 
-        [icon, title, progressLabel, segStack, card, hint, finishButton, later].forEach(addSubview)
+        [iconGlow, title, subtitle, progressCaption, progressLabel, segStack, card, hint, finishButton, later].forEach(addSubview)
 
         NSLayoutConstraint.activate([
-            icon.topAnchor.constraint(equalTo: topAnchor, constant: 30),
-            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 72),
-            icon.heightAnchor.constraint(equalToConstant: 72),
+            iconGlow.topAnchor.constraint(equalTo: topAnchor, constant: 34),
+            iconGlow.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconGlow.widthAnchor.constraint(equalToConstant: 74),
+            iconGlow.heightAnchor.constraint(equalToConstant: 74),
+            icon.leadingAnchor.constraint(equalTo: iconGlow.leadingAnchor),
+            icon.trailingAnchor.constraint(equalTo: iconGlow.trailingAnchor),
+            icon.topAnchor.constraint(equalTo: iconGlow.topAnchor),
+            icon.bottomAnchor.constraint(equalTo: iconGlow.bottomAnchor),
 
-            title.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 16),
+            title.topAnchor.constraint(equalTo: iconGlow.bottomAnchor, constant: 16),
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
 
-            progressLabel.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 22),
-            progressLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            progressLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 5),
+            subtitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            subtitle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
 
-            segStack.topAnchor.constraint(equalTo: progressLabel.bottomAnchor, constant: 9),
+            progressCaption.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 24),
+            progressCaption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset + 2),
+            progressLabel.centerYAnchor.constraint(equalTo: progressCaption.centerYAnchor),
+            progressLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(inset + 2)),
+
+            segStack.topAnchor.constraint(equalTo: progressCaption.bottomAnchor, constant: 9),
             segStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             segStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
 
-            card.topAnchor.constraint(equalTo: segStack.bottomAnchor, constant: 24),
+            card.topAnchor.constraint(equalTo: segStack.bottomAnchor, constant: 20),
             card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
 
@@ -169,36 +190,32 @@ final class OnboardingContentView: NSView {
             rows[0].trailingAnchor.constraint(equalTo: card.trailingAnchor),
             separator.topAnchor.constraint(equalTo: rows[0].bottomAnchor),
             separator.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 70),
-            separator.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
+            separator.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            separator.heightAnchor.constraint(equalToConstant: 0.75),
             rows[1].topAnchor.constraint(equalTo: separator.bottomAnchor),
             rows[1].leadingAnchor.constraint(equalTo: card.leadingAnchor),
             rows[1].trailingAnchor.constraint(equalTo: card.trailingAnchor),
             rows[1].bottomAnchor.constraint(equalTo: card.bottomAnchor),
 
-            hint.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12),
+            hint.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 14),
             hint.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset + 4),
-            hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset - 4),
+            hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(inset + 4)),
 
             finishButton.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 20),
             finishButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             finishButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            finishButton.heightAnchor.constraint(equalToConstant: 36),
+            finishButton.heightAnchor.constraint(equalToConstant: 38),
 
-            later.topAnchor.constraint(equalTo: finishButton.bottomAnchor, constant: 10),
+            later.topAnchor.constraint(equalTo: finishButton.bottomAnchor, constant: 12),
             later.centerXAnchor.constraint(equalTo: centerXAnchor)
         ])
     }
-
-    // MARK: 点「去授权 / 一键修复」→ 只负责发起（清僵尸 + 拉授权 + 开系统设置页）。
-    // 拿到授权后的"切回窗口 + 翻绿"由 watcher 统一处理，保证用户正看着向导时才变对号。
 
     private func initiate(_ kind: PermissionKind) {
         let state = PermissionEvaluator.state(of: kind)
         guard state != .granted else { return }
         Toast.show("请在系统设置中允许\(kind.displayName)，向导会等待并自动打勾。", tone: .warning)
         PermissionHealer.heal(kind, state: state)
-        // 进入等待态：转圈直到 watcher 侦测到授权成功再翻绿。
         rows.first { $0.kind == kind }?.showPending()
     }
 
@@ -218,15 +235,12 @@ final class OnboardingContentView: NSView {
         for row in rows {
             let state = PermissionEvaluator.state(of: row.kind)
             if state == .granted {
-                if revealed.contains(row.kind) { continue }  // 已绿，别重复触发
+                if revealed.contains(row.kind) { continue }
                 revealed.insert(row.kind)
-                // 向导始终开着：不关系统设置页、不动窗口，只原地把这行翻绿。
                 if initialized {
-                    // 会话期间刚拿到授权：带动画翻绿 + 授权后侧效应（启用中键 / 屏幕录制先绿再重启）。
                     row.revealGranted()
                     onGranted(row.kind)
                 } else {
-                    // 打开向导时就已授权：直接显示绿，不做动画、不触发侧效应。
                     row.update(state: .granted)
                 }
             } else {
@@ -238,25 +252,33 @@ final class OnboardingContentView: NSView {
         updateProgress()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateProgress()
+    }
+
     private func updateProgress() {
         let grantedCount = revealed.count
         let total = rows.count
+        let dark = Design.Color.isDark(effectiveAppearance)
+
         let attr = NSMutableAttributedString(
             string: "已完成 ",
-            attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: Design.Color.textSecondary]
+            attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Design.Color.textSecondary]
         )
         attr.append(NSAttributedString(
             string: "\(grantedCount)",
-            attributes: [.font: NSFont.systemFont(ofSize: 22, weight: .medium), .foregroundColor: Design.Color.accent]
+            attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: Design.Color.accent]
         ))
         attr.append(NSAttributedString(
             string: " / \(total)",
-            attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: Design.Color.textSecondary]
+            attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: Design.Color.textSecondary]
         ))
         progressLabel.attributedStringValue = attr
 
         for (i, seg) in segments.enumerated() {
-            seg.layer?.backgroundColor = (i < grantedCount ? Design.Color.accent : Design.Color.switchOff.withAlphaComponent(0.15)).cgColor
+            let filled = i < grantedCount
+            seg.layer?.backgroundColor = (filled ? Design.Color.accent : Design.Color.subtleFill(dark: dark)).cgColor
         }
 
         let allGranted = grantedCount == total
@@ -278,13 +300,12 @@ final class PermissionRowView: NSView {
     private let tile = NSView()
     private let iconView = NSImageView()
     private let trailingContainer = NSView()
-    private let checkView = NSImageView()
-    private let actionButton = NSButton(title: "去授权", target: nil, action: nil)
+    private let grantedBadge = StatusPillBadge(text: "✓ 已授权", tint: .systemGreen, fontSize: 11.5)
+    private let actionButton = LiquidPillButton(title: "前往授权", variant: .primary)
     private let spinner = NSProgressIndicator()
     private let pendingLabel = NSTextField(labelWithString: "等待授权")
     private lazy var pendingStack = NSStackView(views: [pendingLabel, spinner])
 
-    /// 尾部三态显示：按钮（去授权/一键修复）/ 等待授权（转圈）/ 绿色对号。
     private enum Trailing { case button, pending, check }
     private var isPending = false
 
@@ -295,18 +316,19 @@ final class PermissionRowView: NSView {
         super.init(frame: .zero)
 
         tile.wantsLayer = true
-        tile.layer?.cornerRadius = 11
+        tile.layer?.cornerRadius = 12
+        tile.layer?.borderWidth = 0.75
         tile.translatesAutoresizingMaskIntoConstraints = false
         iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .medium)
         iconView.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(iconView)
 
         let titleLabel = NSTextField(labelWithString: kind.displayName)
-        titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
         titleLabel.textColor = Design.Color.textPrimary
         let subLabel = NSTextField(labelWithString: subtitle)
-        subLabel.font = .systemFont(ofSize: 12)
+        subLabel.font = .systemFont(ofSize: 11.5)
         subLabel.textColor = Design.Color.textSecondary
         let textStack = NSStackView(views: [titleLabel, subLabel])
         textStack.orientation = .vertical
@@ -314,21 +336,16 @@ final class PermissionRowView: NSView {
         textStack.spacing = 2
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
-        checkView.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "已生效")
-        checkView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
-        checkView.contentTintColor = .systemGreen
-        checkView.wantsLayer = true
-        checkView.translatesAutoresizingMaskIntoConstraints = false
-        actionButton.applyActionStyle()
+        grantedBadge.wantsLayer = true
+        actionButton.font = .systemFont(ofSize: 12, weight: .semibold)
         actionButton.target = self
         actionButton.action = #selector(actionTapped)
-        actionButton.translatesAutoresizingMaskIntoConstraints = false
 
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        pendingLabel.font = .systemFont(ofSize: 12)
+        pendingLabel.font = .systemFont(ofSize: 11.5)
         pendingLabel.textColor = Design.Color.textSecondary
         pendingStack.orientation = .horizontal
         pendingStack.spacing = 6
@@ -337,14 +354,14 @@ final class PermissionRowView: NSView {
         pendingStack.translatesAutoresizingMaskIntoConstraints = false
 
         trailingContainer.translatesAutoresizingMaskIntoConstraints = false
-        trailingContainer.addSubview(checkView)
+        trailingContainer.addSubview(grantedBadge)
         trailingContainer.addSubview(actionButton)
         trailingContainer.addSubview(pendingStack)
 
         [tile, textStack, trailingContainer].forEach(addSubview)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 70),
+            heightAnchor.constraint(equalToConstant: 72),
             tile.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             tile.centerYAnchor.constraint(equalTo: centerYAnchor),
             tile.widthAnchor.constraint(equalToConstant: 40),
@@ -357,21 +374,20 @@ final class PermissionRowView: NSView {
 
             trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             trailingContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            trailingContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            trailingContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: 74),
             trailingContainer.heightAnchor.constraint(equalToConstant: 30),
-            checkView.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
-            checkView.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+            grantedBadge.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+            grantedBadge.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
             actionButton.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
             actionButton.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
             actionButton.heightAnchor.constraint(equalToConstant: 28),
-            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
             pendingStack.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
             pendingStack.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
             trailingContainer.leadingAnchor.constraint(greaterThanOrEqualTo: textStack.trailingAnchor, constant: 10)
         ])
     }
 
-    /// 进入"等待授权"态：点了「去授权」后显示转圈，直到 watcher 侦测到真的授权成功。
     func showPending() {
         isPending = true
         setTrailing(.pending)
@@ -380,31 +396,31 @@ final class PermissionRowView: NSView {
     private func setTrailing(_ mode: Trailing) {
         actionButton.isHidden = mode != .button
         pendingStack.isHidden = mode != .pending
-        checkView.isHidden = mode != .check
+        grantedBadge.isHidden = mode != .check
         if mode == .pending { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 授权成功后翻绿：图标块淡入绿色、对号带弹性缩放蹦出来（绕中心），让变化不生硬。
     func revealGranted() {
         isPending = false
-        tile.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.14).cgColor
+        tile.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.15).cgColor
+        tile.layer?.borderColor = NSColor.systemGreen.withAlphaComponent(0.28).cgColor
         iconView.contentTintColor = .systemGreen
         setTrailing(.check)
 
-        guard let layer = checkView.layer else { return }
-        layoutSubtreeIfNeeded()                          // 确保 frame 已定，anchorPoint 换算才准
-        let f = checkView.frame
+        guard let layer = grantedBadge.layer else { return }
+        layoutSubtreeIfNeeded()
+        let f = grantedBadge.frame
         layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        layer.position = CGPoint(x: f.midX, y: f.midY)   // 补偿 anchorPoint 变化，保持居中
+        layer.position = CGPoint(x: f.midX, y: f.midY)
 
         let pop = CASpringAnimation(keyPath: "transform.scale")
-        pop.fromValue = 0.3
+        pop.fromValue = 0.65
         pop.toValue = 1.0
-        pop.damping = 11
-        pop.stiffness = 210
-        pop.initialVelocity = 9
+        pop.damping = 12
+        pop.stiffness = 240
+        pop.initialVelocity = 6
         pop.duration = pop.settlingDuration
         layer.add(pop, forKey: "pop")
 
@@ -419,15 +435,16 @@ final class PermissionRowView: NSView {
         switch state {
         case .granted:
             isPending = false
-            tile.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.14).cgColor
+            tile.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.15).cgColor
+            tile.layer?.borderColor = NSColor.systemGreen.withAlphaComponent(0.28).cgColor
             iconView.contentTintColor = .systemGreen
             setTrailing(.check)
         case .notGranted, .stale:
-            tile.layer?.backgroundColor = Design.Color.accentTint(0.12).cgColor
+            tile.layer?.backgroundColor = Design.Color.accentTint(0.13).cgColor
+            tile.layer?.borderColor = Design.Color.accentTint(0.26).cgColor
             iconView.contentTintColor = Design.Color.accent
-            actionButton.title = (state == .stale) ? "一键修复" : "去授权"
+            actionButton.title = (state == .stale) ? "一键修复" : "前往授权"
             actionButton.needsDisplay = true
-            // 已在等待态就保持转圈（别被每 0.5s 的轮询打回按钮），否则显示按钮。
             setTrailing(isPending ? .pending : .button)
         }
     }
@@ -439,15 +456,15 @@ final class PermissionRowView: NSView {
 
 // MARK: - 小组件
 
-/// 文字链按钮（「稍后再说」）。
 final class LinkButton: NSButton {
     init(title: String) {
         super.init(frame: .zero)
         self.title = title
         isBordered = false
         wantsLayer = true
-        font = .systemFont(ofSize: 13)
+        font = .systemFont(ofSize: 12.5)
         contentTintColor = Design.Color.textSecondary
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }

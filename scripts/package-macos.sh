@@ -2,16 +2,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="Intent Capture"
-BUNDLE_NAME="IntentCapture.app"
+APP_NAME="iCap"
+BUNDLE_NAME="iCap.app"
 BUILD_DIR="$ROOT/build"
 RELEASE_DIR="$ROOT/release"
 APP_DIR="$BUILD_DIR/$BUNDLE_NAME"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
-EXECUTABLE="$MACOS/IntentCapture"
-DMG="$RELEASE_DIR/IntentCapture-mac-arm64.dmg"
+EXECUTABLE="$MACOS/iCap"
+DMG="$RELEASE_DIR/iCap-mac-arm64.dmg"
 ENTITLEMENTS="$ROOT/IntentCapture.entitlements"
 APP_ICON="$ROOT/Assets/IntentCaptureAppIcon.icns"
 

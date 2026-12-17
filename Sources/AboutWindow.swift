@@ -4,7 +4,7 @@ import AppKit
 /// 成品里始终带着作者信息与仓库出处，配合 MIT 的强制署名条款，防止被冒名为原作者。
 final class AboutWindow: NSWindow {
     static let author = "yzsyz11"
-    static let repoURL = "https://github.com/yzsyz11/intent-capture-mac"
+    static let repoURL = "https://github.com/yzsyz11/iCap"
 
     init() {
         super.init(
@@ -13,12 +13,13 @@ final class AboutWindow: NSWindow {
             backing: .buffered,
             defer: false
         )
-        title = "关于 Intent Capture"
+        title = "关于 iCap"
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
-        backgroundColor = Design.Color.windowBackground
+        isOpaque = false
+        backgroundColor = .clear
         contentView = AboutContentView()
     }
 
@@ -43,6 +44,7 @@ final class AboutContentView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
+        addSubview(ControlSurface.makeWindowBackdrop(frame: bounds, material: .windowBackground))
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let buildNo = info?["CFBundleVersion"] as? String ?? "?"
@@ -54,7 +56,7 @@ final class AboutContentView: NSView {
         icon.layer?.masksToBounds = true
         icon.translatesAutoresizingMaskIntoConstraints = false
 
-        let name = label("Intent Capture", size: 20, weight: .semibold, color: Design.Color.textPrimary)
+        let name = label("iCap", size: 20, weight: .semibold, color: Design.Color.textPrimary)
         let tagline = label("中键长按环形取词 · 截图 · 取色 · OCR · 区域翻译", size: 12, weight: .regular, color: Design.Color.textSecondary)
         tagline.alignment = .center
         tagline.maximumNumberOfLines = 2

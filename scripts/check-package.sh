@@ -2,16 +2,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/IntentCapture.app"
-DMG="$ROOT/release/IntentCapture-mac-arm64.dmg"
+APP="$ROOT/build/iCap.app"
+DMG="$ROOT/release/iCap-mac-arm64.dmg"
 
 test -d "$APP" || {
   echo "Missing app bundle: $APP" >&2
   exit 1
 }
 
-test -x "$APP/Contents/MacOS/IntentCapture" || {
-  echo "Missing executable: $APP/Contents/MacOS/IntentCapture" >&2
+test -x "$APP/Contents/MacOS/iCap" || {
+  echo "Missing executable: $APP/Contents/MacOS/iCap" >&2
   exit 1
 }
 
